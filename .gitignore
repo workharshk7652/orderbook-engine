@@ -1,0 +1,15 @@
+build/
+proto/order.pb.cc
+proto/order.pb.h
+proto/order.grpc.pb.cc
+proto/order.grpc.pb.h
+__pycache__/
+*.pyc
+.vscode/
+data/*.csv
+data/*.png
+.DS_Store
+CMakeCache.txt
+CMakeFiles/
+Makefile
+cmake_install.cmake

@@ -1,0 +1,76 @@
+cmake_minimum_required(VERSION 3.20)
+project(orderbook_engine CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+set(CMAKE_CXX_FLAGS_RELEASE "-O2")
+set(CMAKE_CXX_FLAGS_DEBUG "-g -O0")
+set(CMAKE_CXX_FLAGS_TSAN "-g -O1 -fsanitize=thread")
+
+include_directories(include)
+include_directories(proto)   # generated protobuf headers
+
+find_package(Threads REQUIRED)
+
+# ---- gRPC + Protobuf ----
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(GRPC REQUIRED grpc++)
+pkg_check_modules(PROTOBUF REQUIRED protobuf)
+
+include_directories(
+    ${GRPC_INCLUDE_DIRS}
+    ${PROTOBUF_INCLUDE_DIRS}
+)
+
+# ---- generated protobuf + gRPC sources ----
+set(PROTO_SRCS
+    proto/order.pb.cc
+    proto/order.grpc.pb.cc
+)
+
+# ---- main engine binary ----
+add_executable(engine
+    src/main.cpp
+    src/grpc_gateway.cpp
+    ${PROTO_SRCS}
+)
+target_link_libraries(engine
+    Threads::Threads
+    ${GRPC_LIBRARIES}
+    ${PROTOBUF_LIBRARIES}
+    grpc++_reflection
+)
+
+# ---- benchmark binary ----
+find_package(benchmark QUIET)
+if(benchmark_FOUND)
+    add_executable(bench_engine bench/bench_engine.cpp)
+    target_link_libraries(bench_engine
+        benchmark::benchmark
+        Threads::Threads
+    )
+else()
+    message(STATUS "Google Benchmark not found — skipping bench_engine")
+endif()
+
+# ---- test binaries ----
+find_package(GTest REQUIRED)
+include_directories(${GTEST_INCLUDE_DIRS})
+
+add_executable(test_order_book tests/test_order_book.cpp)
+target_link_libraries(test_order_book
+    GTest::GTest GTest::Main Threads::Threads)
+
+add_executable(test_spsc tests/test_spsc.cpp)
+target_link_libraries(test_spsc
+    GTest::GTest GTest::Main Threads::Threads)
+
+add_executable(test_allocator tests/test_allocator.cpp)
+target_link_libraries(test_allocator
+    GTest::GTest GTest::Main Threads::Threads)
+
+enable_testing()
+add_test(NAME OrderBookTests  COMMAND test_order_book)
+add_test(NAME SPSCTests       COMMAND test_spsc)
+add_test(NAME AllocatorTests  COMMAND test_allocator)

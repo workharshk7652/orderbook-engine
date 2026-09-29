@@ -1,0 +1,56 @@
+
+syntax = "proto3";
+
+package orderbook;
+
+// -------------------------------------------------------
+// OrderRequest — what a client sends to place an order
+// Maps directly to your C++ Order struct fields
+// -------------------------------------------------------
+message OrderRequest {
+    uint64 order_id   = 1;   // unique ID from client
+    string symbol     = 2;   // "AAPL", "GOOGL" etc
+    string side       = 3;   // "BUY" or "SELL"
+    string type       = 4;   // "LIMIT" or "MARKET" or "CANCEL"
+    int64  price      = 5;   // fixed-point: $175.23 = 1752300
+    uint32 quantity   = 6;   // number of shares
+    uint64 timestamp  = 7;   // nanoseconds since epoch
+}
+
+// -------------------------------------------------------
+// TradeResult — one fill produced by the engine
+// Returned to client after matching
+// -------------------------------------------------------
+message TradeResult {
+    uint64 buy_order_id  = 1;
+    uint64 sell_order_id = 2;
+    int64  price         = 3;   // execution price fixed-point
+    uint32 quantity      = 4;   // shares traded
+    uint64 timestamp     = 5;
+}
+
+// -------------------------------------------------------
+// OrderResponse — full response to one OrderRequest
+// Contains all trades that resulted from this order
+// -------------------------------------------------------
+message OrderResponse {
+    uint64              order_id = 1;
+    string              status   = 2;  // "ACCEPTED", "FILLED", "PARTIAL"
+    repeated TradeResult trades  = 3;  // 0 or more fills
+}
+
+// -------------------------------------------------------
+// OrderBookService — the gRPC service definition
+// Defines what RPCs clients can call
+// -------------------------------------------------------
+service OrderBookService {
+
+    // PlaceOrder — client sends one order, gets response with fills
+    rpc PlaceOrder (OrderRequest) returns (OrderResponse);
+
+    // StreamOrders — client streams many orders,
+    // server streams back fills as they happen
+    // More realistic for HFT — no request/response overhead
+    rpc StreamOrders (stream OrderRequest)
+        returns (stream OrderResponse);
+}
