@@ -132,3 +132,18 @@ TEST(OrderBook, MultiLevelMatch) {
 TEST(OrderBook, OrderFitsInCacheLine) {
     EXPECT_LE(sizeof(Order), 64u);
 }
+
+TEST(OrderBook, IncomingSellCrossesRestingBid) {
+    OrderBook book;
+
+    Order buy = make_order(1, Side::BUY, 50500, 100, 1000);
+    Order sell = make_order(2, Side::SELL, 50000, 100, 2000);
+
+    book.add_order(&buy);
+    auto trades = book.add_order(&sell);
+
+    ASSERT_EQ(trades.size(), 1);
+    EXPECT_EQ(trades[0].price, 50500);
+    EXPECT_EQ(trades[0].quantity, 100);
+    EXPECT_EQ(trades[0].timestamp, 2000);
+}

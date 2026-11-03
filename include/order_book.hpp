@@ -66,7 +66,7 @@ class OrderBook {
 
         order_map[o->id] = o;
 
-        return match();
+        return match(o);
     }
 
     void cancel_order(uint64_t order_id) {
@@ -126,7 +126,7 @@ class OrderBook {
 
     std::unordered_map<uint64_t,Order*> order_map;
 
-    std::vector<Trade> match() {
+    std::vector<Trade> match(Order* incoming) {
         std::vector<Trade> trades;
 
         while(!bid_levels.empty() && !ask_levels.empty()) {
@@ -147,14 +147,14 @@ class OrderBook {
                 ask_order->remaining_qty
             );
 
-            int64_t exec_price = best_ask.price;
+            int64_t exec_price = (incoming->side == Side::BUY) ? best_ask.price : best_bid.price;
 
             trades.push_back(Trade{
                 .buy_order_id  = bid_order->id,
                 .sell_order_id = ask_order->id,
                 .price         = exec_price,
                 .quantity      = matched_qty,
-                .timestamp     = bid_order->timestamp
+                .timestamp     = incoming->timestamp
             });
 
             bid_order->remaining_qty -= matched_qty;
