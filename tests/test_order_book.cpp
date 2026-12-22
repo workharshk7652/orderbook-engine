@@ -193,3 +193,78 @@ TEST(OrderBook, RejectInvalidLimitPrice) {
     EXPECT_TRUE(trades.empty());
     EXPECT_EQ(b.remaining_qty, 100u);
 }
+
+TEST(OrderBook, BuySweepsAndRests) {
+    OrderBook book;
+
+    Order a = make_order(1, Side::SELL, 500, 40);
+    Order b = make_order(2, Side::SELL, 500, 60);
+    Order c = make_order(3, Side::SELL, 501, 50);
+    Order d = make_order(4, Side::SELL, 502, 100);
+    Order e = make_order(5, Side::BUY, 501, 200);
+
+    book.add_order(&d);
+    book.add_order(&c);
+    book.add_order(&a);
+    book.add_order(&b);
+
+    auto trades = book.add_order(&e);
+
+    ASSERT_EQ(trades.size(), 3u);
+
+    EXPECT_EQ(trades[0].sell_order_id, 1u);
+    EXPECT_EQ(trades[0].quantity, 40u);
+    EXPECT_EQ(trades[0].price, 500);
+
+    EXPECT_EQ(trades[1].sell_order_id, 2u);
+    EXPECT_EQ(trades[1].quantity, 60u);
+
+    EXPECT_EQ(trades[2].sell_order_id, 3u);
+    EXPECT_EQ(trades[2].quantity, 50u);
+    EXPECT_EQ(trades[2].price, 501);
+
+    EXPECT_EQ(e.remaining_qty, 50u);
+    EXPECT_EQ(d.remaining_qty, 100u);
+
+    Order f = make_order(6, Side::SELL, 500, 50);
+    auto next = book.add_order(&f);
+
+    ASSERT_EQ(next.size(), 1u);
+    EXPECT_EQ(next[0].buy_order_id, 5u);
+    EXPECT_EQ(next[0].price, 501);
+    EXPECT_EQ(next[0].quantity, 50u);
+    EXPECT_TRUE(e.is_filled());
+}
+
+TEST(OrderBook, SellSweepsAndCancels) {
+    OrderBook book;
+
+    Order a = make_order(1, Side::BUY, 500, 50);
+    Order b = make_order(2, Side::BUY, 501, 60);
+    Order c = make_order(3, Side::BUY, 502, 100);
+    Order d = make_order(4, Side::SELL, 501, 200);
+
+    book.add_order(&a);
+    book.add_order(&b);
+    book.add_order(&c);
+
+    auto trades = book.add_order(&d);
+
+    ASSERT_EQ(trades.size(), 2u);
+
+    EXPECT_EQ(trades[0].buy_order_id, 3u);
+    EXPECT_EQ(trades[0].price, 502);
+    EXPECT_EQ(trades[0].quantity, 100u);
+
+    EXPECT_EQ(trades[1].buy_order_id, 2u);
+    EXPECT_EQ(trades[1].price, 501);
+    EXPECT_EQ(trades[1].quantity, 60u);
+
+    EXPECT_EQ(d.remaining_qty, 40u);
+    EXPECT_EQ(a.remaining_qty, 50u);
+
+    book.cancel_order(4);
+
+    Order e = make_order(5, Side::BUY, 501, 40);
+    EXPECT_TRUE(book.add_order(&e).empty());
+}

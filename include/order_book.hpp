@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <iostream>
 #include <algorithm>
+#include <iterator>
 
 struct Trade {
     uint64_t buy_order_id;
@@ -72,18 +73,19 @@ class OrderBook {
         if (order_map.contains(o->id))
         return {};
 
-        if(o->side == Side::BUY) {
-            bid_levels[o->price].push_back(o);
-            bid_levels[o->price].price = o->price;
-        }
-        else {
-            ask_levels[o->price].push_back(o);
-            ask_levels[o->price].price = o->price;
+        auto trades = match(o);
+
+        if (!o->is_filled()) {
+            auto& levels = (o->side == Side::BUY) ? bid_levels : ask_levels;
+            auto& level = levels[o->price];
+
+            level.price = o->price;
+            level.push_back(o);
+
+            order_map.emplace(o->id, o);
         }
 
-        order_map[o->id] = o;
-
-        return match(o);
+        return trades;
     }
 
     void cancel_order(uint64_t order_id) {
@@ -144,53 +146,43 @@ class OrderBook {
     std::unordered_map<uint64_t,Order*> order_map;
 
     std::vector<Trade> match(Order* incoming) {
-        std::vector<Trade> trades;
+    std::vector<Trade> trades;
 
-        while(!bid_levels.empty() && !ask_levels.empty()) {
+        const bool is_buy = incoming->side == Side::BUY;
+        auto& levels = is_buy ? ask_levels : bid_levels;
 
-            auto bid_it = bid_levels.rbegin();
-            PriceLevel& best_bid = bid_it->second;
+        while (!incoming->is_filled() && !levels.empty()) {
+            auto it = is_buy ? levels.begin() : std::prev(levels.end());
+            PriceLevel& level = it->second;
 
-            auto ask_it = ask_levels.begin();
-            PriceLevel& best_ask = ask_it->second;
+            if (is_buy ? incoming->price < it->first : incoming->price > it->first)
+                break;
 
-            if(best_bid.price < best_ask.price) break;
+            Order* resting = level.head;
 
-            Order* bid_order = best_bid.head;
-            Order* ask_order = best_ask.head;
-
-            uint32_t matched_qty = std::min(
-                bid_order->remaining_qty,
-                ask_order->remaining_qty
+            uint32_t qty = std::min(
+                incoming->remaining_qty,
+                resting->remaining_qty
             );
 
-            int64_t exec_price = (incoming->side == Side::BUY) ? best_ask.price : best_bid.price;
-
             trades.push_back(Trade{
-                .buy_order_id  = bid_order->id,
-                .sell_order_id = ask_order->id,
-                .price         = exec_price,
-                .quantity      = matched_qty,
-                .timestamp     = incoming->timestamp
+                .buy_order_id = is_buy ? incoming->id : resting->id,
+                .sell_order_id = is_buy ? resting->id : incoming->id,
+                .price = it->first,
+                .quantity = qty,
+                .timestamp = incoming->timestamp
             });
 
-            bid_order->remaining_qty -= matched_qty;
-            ask_order->remaining_qty -= matched_qty;
+            incoming->remaining_qty -= qty;
+            resting->remaining_qty -= qty;
+            level.total_qty -= qty;
 
-            best_bid.total_qty -= matched_qty;
-            best_ask.total_qty -= matched_qty;
+            if (resting->is_filled()) {
+                level.remove(resting);
+                order_map.erase(resting->id);
 
-            if (bid_order->is_filled()) {
-                best_bid.remove(bid_order);
-                order_map.erase(bid_order->id);
-                if (best_bid.empty())
-                    bid_levels.erase(--bid_levels.end());
-            }
-            if (ask_order->is_filled()) {
-                best_ask.remove(ask_order);
-                order_map.erase(ask_order->id);
-                if (best_ask.empty())
-                    ask_levels.erase(ask_levels.begin());
+                if (level.empty())
+                    levels.erase(it);
             }
         }
 
