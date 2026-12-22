@@ -268,3 +268,84 @@ TEST(OrderBook, SellSweepsAndCancels) {
     Order e = make_order(5, Side::BUY, 501, 40);
     EXPECT_TRUE(book.add_order(&e).empty());
 }
+
+TEST(OrderBook, CancelWithinLevel) {
+    OrderBook book;
+
+    Order a = make_order(1, Side::BUY, 500, 10);
+    Order b = make_order(2, Side::BUY, 500, 20);
+    Order c = make_order(3, Side::BUY, 500, 30);
+    Order d = make_order(4, Side::BUY, 500, 40);
+    Order e = make_order(5, Side::BUY, 500, 50);
+
+    book.add_order(&a);
+    book.add_order(&b);
+    book.add_order(&c);
+    book.add_order(&d);
+    book.add_order(&e);
+
+    book.cancel_order(3);
+    book.cancel_order(1);
+    book.cancel_order(5);
+
+    Order f = make_order(6, Side::SELL, 500, 100);
+    auto trades = book.add_order(&f);
+
+    ASSERT_EQ(trades.size(), 2u);
+
+    EXPECT_EQ(trades[0].buy_order_id, 2u);
+    EXPECT_EQ(trades[0].quantity, 20u);
+
+    EXPECT_EQ(trades[1].buy_order_id, 4u);
+    EXPECT_EQ(trades[1].quantity, 40u);
+
+    EXPECT_EQ(f.remaining_qty, 40u);
+}
+
+TEST(OrderBook, RecreatePriceLevel) {
+    OrderBook book;
+
+    Order a = make_order(1, Side::SELL, 500, 100);
+
+    book.add_order(&a);
+    book.cancel_order(1);
+    book.cancel_order(1);
+
+    Order b = make_order(1, Side::SELL, 500, 200);
+    book.add_order(&b);
+
+    Order c = make_order(2, Side::BUY, 500, 200);
+    auto trades = book.add_order(&c);
+
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].sell_order_id, 1u);
+    EXPECT_EQ(trades[0].quantity, 200u);
+
+    book.cancel_order(1);
+
+    Order d = make_order(3, Side::BUY, 500, 100);
+    EXPECT_TRUE(book.add_order(&d).empty());
+}
+
+TEST(OrderBook, CancelAfterBookGrowth) {
+    std::vector<Order> orders(4096);
+    OrderBook book;
+
+    Order a = make_order(1, Side::BUY, 500, 100);
+    book.add_order(&a);
+
+    for (size_t i = 0; i < orders.size(); ++i) {
+        orders[i] = make_order(i + 2, Side::BUY, 1000 + i, 10);
+        book.add_order(&orders[i]);
+    }
+
+    book.cancel_order(1);
+
+    for (const auto& o : orders)
+        book.cancel_order(o.id);
+
+    Order b = make_order(5000, Side::SELL, 500, 100);
+
+    EXPECT_TRUE(book.add_order(&b).empty());
+    EXPECT_EQ(b.remaining_qty, 100u);
+}

@@ -51,6 +51,14 @@ struct PriceLevel {
 class OrderBook {
     public:
 
+    OrderBook() = default;
+
+    OrderBook(const OrderBook&) = delete;
+    OrderBook& operator=(const OrderBook&) = delete;
+
+    OrderBook(OrderBook&&) = delete;
+    OrderBook& operator=(OrderBook&&) = delete;
+
     std::vector<Trade> add_order(Order* o) {
         if (!o) return {};
 
@@ -77,12 +85,14 @@ class OrderBook {
 
         if (!o->is_filled()) {
             auto& levels = (o->side == Side::BUY) ? bid_levels : ask_levels;
-            auto& level = levels[o->price];
+
+            auto lvl_it = levels.try_emplace(o->price).first;
+            auto& level = lvl_it->second;
 
             level.price = o->price;
             level.push_back(o);
 
-            order_map.emplace(o->id, o);
+            order_map.emplace(o->id, OrderEntry{o, lvl_it});
         }
 
         return trades;
@@ -90,28 +100,19 @@ class OrderBook {
 
     void cancel_order(uint64_t order_id) {
         auto it = order_map.find(order_id);
-        if(it == order_map.end()) return;
+        if (it == order_map.end()) return;
 
-        Order* o = it->second;
+        Order* o = it->second.order;
+        auto lvl_it = it->second.level;
 
-        if(o->side == Side::BUY) {
-            auto lvl_it = bid_levels.find(o->price);
-            if(lvl_it != bid_levels.end()) {
-                lvl_it->second.remove(o);
-                if(lvl_it->second.empty())
-                    bid_levels.erase(lvl_it);
-            }
-        }
-        else {
-            auto lvl_it = ask_levels.find(o->price);
-            if(lvl_it != ask_levels.end()) {
-                lvl_it->second.remove(o);
-                if(lvl_it->second.empty())
-                    ask_levels.erase(lvl_it);
-            }
-        }
+        auto& levels = (o->side == Side::BUY) ? bid_levels : ask_levels;
+        auto& level = lvl_it->second;
 
+        level.remove(o);
         order_map.erase(it);
+
+        if (level.empty())
+            levels.erase(lvl_it);
     }
 
     void print_book() const {
@@ -139,11 +140,17 @@ class OrderBook {
 
     private:
 
-    std::map<int64_t, PriceLevel> bid_levels;
+    using PriceMap = std::map<int64_t, PriceLevel>;
 
-    std::map<int64_t, PriceLevel> ask_levels;
+    struct OrderEntry {
+        Order* order;
+        PriceMap::iterator level;
+    };
 
-    std::unordered_map<uint64_t,Order*> order_map;
+    PriceMap bid_levels;
+    PriceMap ask_levels;
+
+    std::unordered_map<uint64_t, OrderEntry> order_map;
 
     std::vector<Trade> match(Order* incoming) {
     std::vector<Trade> trades;
