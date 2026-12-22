@@ -8,6 +8,7 @@
 #include <vector>
 #include <cstdint>
 #include <iostream>
+#include <algorithm>
 
 struct Trade {
     uint64_t buy_order_id;
@@ -50,10 +51,26 @@ class OrderBook {
     public:
 
     std::vector<Trade> add_order(Order* o) {
+        if (!o) return {};
+
         if(o->type == OrderType::CANCEL) {
             cancel_order(o->id);
             return {};
         }
+
+        // Validate new orders before mutating the book.
+        if (o->type != OrderType::LIMIT)
+        return {};
+
+        if (o->side != Side::BUY && o->side != Side::SELL)
+        return {};
+
+        if (o->price <= 0 || o->quantity == 0 ||
+        o->remaining_qty != o->quantity)
+        return {};
+                
+        if (order_map.contains(o->id))
+        return {};
 
         if(o->side == Side::BUY) {
             bid_levels[o->price].push_back(o);

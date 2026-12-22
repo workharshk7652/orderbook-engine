@@ -147,3 +147,49 @@ TEST(OrderBook, IncomingSellCrossesRestingBid) {
     EXPECT_EQ(trades[0].quantity, 100);
     EXPECT_EQ(trades[0].timestamp, 2000);
 }
+
+TEST(OrderBook, RejectDuplicateActiveID) {
+    OrderBook book;
+
+    Order a = make_order(1, Side::BUY, 500, 100);
+    Order b = make_order(1, Side::BUY, 500, 200);
+    Order c = make_order(2, Side::SELL, 500, 300);
+
+    book.add_order(&a);
+    book.add_order(&b);
+
+    auto trades = book.add_order(&c);
+
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].quantity, 100u);
+
+    EXPECT_EQ(a.remaining_qty, 0u);
+    EXPECT_EQ(b.remaining_qty, 200u);
+    EXPECT_EQ(c.remaining_qty, 200u);
+}
+
+TEST(OrderBook, RejectZeroQuantity) {
+    OrderBook book;
+
+    Order b = make_order(1, Side::BUY, 500, 0);
+    Order a = make_order(2, Side::SELL, 500, 100);
+
+    book.add_order(&b);
+    auto trades = book.add_order(&a);
+
+    EXPECT_TRUE(trades.empty());
+    EXPECT_EQ(a.remaining_qty, 100u);
+}
+
+TEST(OrderBook, RejectInvalidLimitPrice) {
+    OrderBook book;
+
+    Order a = make_order(1, Side::SELL, 0, 100);
+    Order b = make_order(2, Side::BUY, 500, 100);
+
+    book.add_order(&a);
+    auto trades = book.add_order(&b);
+
+    EXPECT_TRUE(trades.empty());
+    EXPECT_EQ(b.remaining_qty, 100u);
+}
