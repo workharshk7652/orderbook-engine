@@ -70,45 +70,55 @@ public:
     }
 
     std::vector<Trade> add_order(Order* o) requires (Capacity == 0) {
-        return *process(o);
+        std::vector<Trade> trades;
+        process(o, trades);
+        return trades;
     }
 
     // A disengaged result means a limit could not rest because the pool was full.
     std::optional<std::vector<Trade>> add_event(const OrderEvent& event) requires (Capacity > 0) {
+        std::vector<Trade> trades;
+        if (!add_event(event, trades)) return std::nullopt;
+        return trades;
+    }
+
+    // Replace the previous output, retaining capacity. False means slab exhaustion.
+    bool add_event(const OrderEvent& event, std::vector<Trade>& trades) requires (Capacity > 0) {
         Order incoming = event.to_order();
-        return process(&incoming);
+        return process(&incoming, trades);
     }
 
 private:
-    std::optional<std::vector<Trade>> process(Order* o) {
-        if (!o || (symbol_id && o->symbol_id != *symbol_id)) return std::vector<Trade>{};
+    bool process(Order* o, std::vector<Trade>& trades) {
+        trades.clear();
+        if (!o || (symbol_id && o->symbol_id != *symbol_id)) return true;
 
         if(o->type == OrderType::CANCEL) {
             cancel_order(o->id);
-            return std::vector<Trade>{};
+            return true;
         }
 
         const bool is_limit = o->type == OrderType::LIMIT;
         if (!is_limit && o->type != OrderType::MARKET)
-            return std::vector<Trade>{};
+            return true;
 
         if (o->side != Side::BUY && o->side != Side::SELL)
-            return std::vector<Trade>{};
+            return true;
 
         if ((is_limit && o->price <= 0) || o->quantity == 0 ||
             o->remaining_qty != o->quantity)
-            return std::vector<Trade>{};
+            return true;
 
         if (order_map.contains(o->id))
-            return std::vector<Trade>{};
+            return true;
 
         if (!symbol_id) symbol_id = o->symbol_id;
-        auto trades = match(o);
+        match(o, trades);
 
         if (is_limit && !o->is_filled()) {
             if constexpr (Capacity > 0) {
                 // A sweep with a residual has already freed at least one resting slot.
-                if (pool_->full()) return std::nullopt;
+                if (pool_->full()) return false;
             }
             auto& levels = (o->side == Side::BUY) ? bid_levels : ask_levels;
 
@@ -126,7 +136,7 @@ private:
             }
         }
 
-        return trades;
+        return true;
     }
 
 public:
@@ -179,7 +189,9 @@ public:
             o->price = price;
             o->quantity = o->remaining_qty = quantity;
             o->timestamp = timestamp;
-            return process(o);
+            std::vector<Trade> trades;
+            if (!process(o, trades)) return std::nullopt;
+            return trades;
         }
 
         auto& level = it->second.level->second;
@@ -274,9 +286,7 @@ public:
 
     std::unordered_map<uint64_t, OrderEntry> order_map;
 
-    std::vector<Trade> match(Order* incoming) {
-    std::vector<Trade> trades;
-
+    void match(Order* incoming, std::vector<Trade>& trades) {
         const bool is_buy = incoming->side == Side::BUY;
         auto& levels = is_buy ? ask_levels : bid_levels;
 
@@ -317,8 +327,6 @@ public:
                     pool_->destroy(resting);
             }
         }
-
-        return trades;
     }
 };
 

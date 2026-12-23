@@ -43,6 +43,8 @@ target_link_libraries(engine
 )
 
 # ---- benchmark binary ----
+add_executable(measure_allocations bench/measure_allocations.cpp)
+
 find_package(benchmark QUIET)
 if(benchmark_FOUND)
     add_executable(bench_engine bench/bench_engine.cpp)

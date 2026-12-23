@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow. Append verified results and engineering decisions to [DEVELOPMENT.md](DEVELOPMENT.md) after each completed submodule.
 
-**Next up is 2.5, hot-path allocation analysis.** Await the next command. Module 2 is in progress. All entries from 2.5 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 3.1, SPSC correctness.** Await the next command. Module 2 is complete. All entries from 3.1 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -131,9 +131,36 @@ g++ -std=c++20 -O0 -g -fsanitize="$SAN" -fno-sanitize-recover=all -fno-omit-fram
 "/tmp/tests-$SAN"
 ```
 
-### Remaining memory work
+### 2.5. Hot-path allocation analysis — complete
 
-- **2.5** Account for allocations in maps, the hash index, trade vectors and other containers. Measure a defined operation boundary before optimizing or claiming allocation freedom.
+The standalone single-threaded probe in [bench/measure_allocations.cpp](bench/measure_allocations.cpp) replaces ordinary scalar C++ new and delete only in that executable. It counts successful requests, requested bytes and frees during each labeled operation, including result consumption and destruction of a fresh result. Each mode starts with a fresh book and follows the same event sequence. Setup, sweep seeding, invariant checks, printing and final teardown are outside the counters. The 128-limit row is a batch. Array and over-aligned allocation APIs, direct malloc, mmap, allocator overhead, parsing and RPCs are outside the measurement. This is neither a latency test nor a total memory usage estimate.
+
+```sh
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release --target measure_allocations -j$(nproc)
+./build-release/measure_allocations
+```
+
+Three identical CSV runs on WSL2, GCC 12.4/libstdc++, -O2, C++20. Cells show calls / requested bytes / frees. The original workload rows in fresh mode also matched the pre-change run.
+
+| Operation | Fresh result | Reused result |
+|---|---:|---:|
+| Ring round trip, slab make/destroy, duplicate ID, partial cancel or quantity increase (each) | 0 / 0 / 0 | 0 / 0 / 0 |
+| First resting limit | 3 / 208 / 0 | 3 / 208 / 0 |
+| Existing level | 1 / 32 / 0 | 1 / 32 / 0 |
+| New level after first | 2 / 104 / 0 | 2 / 104 / 0 |
+| Cancel retaining level | 0 / 0 / 1 | 0 / 0 / 1 |
+| Cancel removing level | 0 / 0 / 2 | 0 / 0 / 2 |
+| First partial fill | 1 / 40 / 1 | 1 / 40 / 0 |
+| Next full fill | 1 / 40 / 3 | 0 / 0 / 2 |
+| Eight-level sweep | 4 / 600 / 20 | 3 / 560 / 19 |
+| Repeat eight-level sweep | 4 / 600 / 20 | 0 / 0 / 16 |
+| 128 limits at one level | 133 / 7944 / 4 | 133 / 7944 / 4 |
+| Reprice to empty level | 2 / 104 / 1 | 2 / 104 / 1 |
+
+The insertion deltas are consistent with a 32-byte ID node, a 72-byte price node and initial bucket storage of 104 bytes. The batch includes hash bucket growth. These are implementation-specific inferences from operation totals. FIFO links and slab slots live in existing storage. The engine and full-engine benchmark now clear a caller-owned trade vector before every event. The buffer retains its peak capacity. Larger sweeps can still grow it. The original value-returning API remains available. No ID table preallocation was added without a justified occupancy target.
+
+The baseline Debug commands passed 3/3 CTest targets and 63/63 tests (43 book, 8 queue, 12 allocator). `./build-debug/test_order_book --gtest_filter='PooledOrderBook.*'` passed 7/7, including stale output after duplicate rejection and exhaustion. The 2.1 replay processed 500,002 events with 250,001 trades. No sanitizer or timing run for this submodule.
 
 ## 3. Concurrency and networking
 

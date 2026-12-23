@@ -13,6 +13,7 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <vector>
 
 // -------------------------------------------------------
 // Thread pinning helper
@@ -117,6 +118,7 @@ void engine_fn() {
     // The book borrows order addresses and must be destroyed before the slab.
     SlabAllocator<Order, ORDER_CAPACITY> order_pool;
     PooledOrderBook<ORDER_CAPACITY> book(order_pool);
+    std::vector<Trade> fills;
     uint64_t exhausted = 0;
     uint64_t  processed = 0;
     uint64_t  trades    = 0;
@@ -125,8 +127,7 @@ void engine_fn() {
         auto item = order_queue.pop();
 
         if (item.has_value()) {
-            auto result = book.add_event(*item);
-            if (result) trades += result->size();
+            if (book.add_event(*item, fills)) trades += fills.size();
             else ++exhausted;
             processed++;
         } else {

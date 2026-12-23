@@ -879,3 +879,43 @@ TEST(PooledOrderBook, SustainedReuseWithOneSlot) {
         ASSERT_TRUE(book.check_invariants());
     }
 }
+
+TEST(PooledOrderBook, ReusedTradeBufferReplacesPriorFills) {
+    SlabAllocator<Order, 2> pool;
+    PooledOrderBook<2> book(pool);
+    std::vector<Trade> fills;
+    OrderEvent bid{1, 500, 1, 10, 1, Side::BUY, OrderType::LIMIT};
+    OrderEvent higher_bid{2, 501, 2, 10, 1, Side::BUY, OrderType::LIMIT};
+    OrderEvent sell{3, 0, 3, 15, 1, Side::SELL, OrderType::MARKET};
+    ASSERT_TRUE(book.add_event(bid, fills));
+    ASSERT_TRUE(book.add_event(higher_bid, fills));
+    ASSERT_TRUE(book.add_event(sell, fills));
+    ASSERT_EQ(fills.size(), 2u);
+    EXPECT_EQ(fills[0].buy_order_id, 2u);
+    EXPECT_EQ(fills[0].price, 501);
+    EXPECT_EQ(fills[1].buy_order_id, 1u);
+    EXPECT_EQ(fills[1].quantity, 5u);
+    const size_t capacity = fills.capacity();
+
+    sell.quantity = 1;
+    ASSERT_TRUE(book.add_event(sell, fills));
+    ASSERT_EQ(fills.size(), 1u);
+    EXPECT_EQ(fills[0].buy_order_id, 1u);
+    EXPECT_EQ(fills[0].quantity, 1u);
+    book.add_event(bid, fills); // Duplicate active ID.
+    EXPECT_TRUE(fills.empty());
+    EXPECT_EQ(fills.capacity(), capacity);
+    EXPECT_TRUE(book.check_invariants());
+}
+
+TEST(PooledOrderBook, ExhaustionClearsPreviousTrades) {
+    SlabAllocator<Order, 1> pool;
+    PooledOrderBook<1> book(pool);
+    std::vector<Trade> fills;
+    ASSERT_TRUE(book.add_event({1, 500, 1, 10, 1, Side::BUY, OrderType::LIMIT}, fills));
+    ASSERT_TRUE(book.add_event({2, 500, 2, 5, 1, Side::SELL, OrderType::LIMIT}, fills));
+    ASSERT_EQ(fills.size(), 1u);
+    EXPECT_FALSE(book.add_event({3, 501, 3, 5, 1, Side::SELL, OrderType::LIMIT}, fills));
+    EXPECT_TRUE(fills.empty());
+    EXPECT_TRUE(book.check_invariants());
+}

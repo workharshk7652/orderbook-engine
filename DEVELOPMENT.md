@@ -185,3 +185,19 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** The 500,002-row replay completed with 250,001 trades. A full-book replay rejected one bid and recovered after cancellation. All 61 tests passed in Debug, ASan and UBSan runs.
 
 **Limitations** Enqueue acknowledgements omit engine rejections. A bitmap cannot distinguish stale addresses after reuse. No throughput, TSan or coordinated RPC shutdown result is claimed.
+
+## 2.5. Measure allocations and reuse trade storage
+
+**Objective** Identify remaining heap requests inside pooled matching and remove repeatable allocation work.
+
+**Previous implementation** Each event returned a fresh trade vector. Eight fills triggered four growth allocations even when the preceding event had already produced eight fills.
+
+**Solution** Isolate scalar new/delete counters in a standalone Release probe. Give the engine a reusable output vector, clearing it before validation. Keep the original API for callers that need independent results.
+
+**Technical takeaway** Reuse retains peak capacity and avoids growth within that capacity. The ID hash table and ordered price maps still allocate nodes. Erasing levels and orders can free memory even on a zero-allocation sweep.
+
+**Example** Eight 40-byte trades grew a fresh vector through capacities 1, 2, 4 and 8, requesting 600 bytes cumulatively.
+
+**Results** Three identical probe runs showed 4 allocation calls with fresh output and 0 with reuse on the repeated eight-fill sweep. All 63 Debug tests passed. Replay produced 250,001 trades from 500,002 events.
+
+**Limitations** These counts apply to the measured C++ allocator boundary and library build. They establish no latency improvement or engine-wide allocation freedom.
