@@ -21,7 +21,7 @@ struct Trade {
 
 struct PriceLevel {
     int64_t price = 0;
-    uint32_t total_qty = 0;
+    uint64_t total_qty = 0;
     Order* head = nullptr;
     Order* tail = nullptr;
 
@@ -67,23 +67,23 @@ class OrderBook {
             return {};
         }
 
-        // Validate new orders before mutating the book.
-        if (o->type != OrderType::LIMIT)
-        return {};
+        const bool is_limit = o->type == OrderType::LIMIT;
+        if (!is_limit && o->type != OrderType::MARKET)
+            return {};
 
         if (o->side != Side::BUY && o->side != Side::SELL)
-        return {};
+            return {};
 
-        if (o->price <= 0 || o->quantity == 0 ||
-        o->remaining_qty != o->quantity)
-        return {};
-                
+        if ((is_limit && o->price <= 0) || o->quantity == 0 ||
+            o->remaining_qty != o->quantity)
+            return {};
+
         if (order_map.contains(o->id))
-        return {};
+            return {};
 
         auto trades = match(o);
 
-        if (!o->is_filled()) {
+        if (is_limit && !o->is_filled()) {
             auto& levels = (o->side == Side::BUY) ? bid_levels : ask_levels;
 
             auto lvl_it = levels.try_emplace(o->price).first;
@@ -162,7 +162,8 @@ class OrderBook {
             auto it = is_buy ? levels.begin() : std::prev(levels.end());
             PriceLevel& level = it->second;
 
-            if (is_buy ? incoming->price < it->first : incoming->price > it->first)
+            if (incoming->type == OrderType::LIMIT &&
+                (is_buy ? incoming->price < it->first : incoming->price > it->first))
                 break;
 
             Order* resting = level.head;

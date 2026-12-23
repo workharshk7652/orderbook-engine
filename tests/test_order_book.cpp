@@ -349,3 +349,86 @@ TEST(OrderBook, CancelAfterBookGrowth) {
     EXPECT_TRUE(book.add_order(&b).empty());
     EXPECT_EQ(b.remaining_qty, 100u);
 }
+
+TEST(OrderBook, MarketBuySweepsInPriceTimeOrder) {
+    OrderBook book;
+    Order high = make_order(1, Side::SELL, 501, 50);
+    Order first = make_order(2, Side::SELL, 500, 10);
+    Order second = make_order(3, Side::SELL, 500, 20);
+    Order buy = make_order(4, Side::BUY, 0, 40, 1000);
+    buy.type = OrderType::MARKET;
+
+    book.add_order(&high);
+    book.add_order(&first);
+    book.add_order(&second);
+    auto trades = book.add_order(&buy);
+
+    ASSERT_EQ(trades.size(), 3u);
+    EXPECT_EQ(trades[0].sell_order_id, 2u);
+    EXPECT_EQ(trades[0].price, 500);
+    EXPECT_EQ(trades[0].quantity, 10u);
+    EXPECT_EQ(trades[1].sell_order_id, 3u);
+    EXPECT_EQ(trades[1].quantity, 20u);
+    EXPECT_EQ(trades[2].sell_order_id, 1u);
+    EXPECT_EQ(trades[2].price, 501);
+    EXPECT_EQ(trades[2].quantity, 10u);
+    EXPECT_EQ(trades[2].timestamp, 1000u);
+    EXPECT_EQ(high.remaining_qty, 40u);
+    EXPECT_TRUE(buy.is_filled());
+}
+
+TEST(OrderBook, MarketSellExpiresAfterExhaustingBids) {
+    OrderBook book;
+    Order low = make_order(1, Side::BUY, 500, 10);
+    Order high = make_order(2, Side::BUY, 501, 20);
+    Order sell = make_order(3, Side::SELL, 600, 50);
+    sell.type = OrderType::MARKET;
+
+    book.add_order(&low);
+    book.add_order(&high);
+    auto trades = book.add_order(&sell);
+
+    ASSERT_EQ(trades.size(), 2u);
+    EXPECT_EQ(trades[0].buy_order_id, 2u);
+    EXPECT_EQ(trades[0].price, 501);
+    EXPECT_EQ(trades[0].quantity, 20u);
+    EXPECT_EQ(trades[1].buy_order_id, 1u);
+    EXPECT_EQ(trades[1].price, 500);
+    EXPECT_EQ(trades[1].quantity, 10u);
+    EXPECT_EQ(sell.remaining_qty, 20u);
+
+    Order bid = make_order(4, Side::BUY, 600, 20);
+    EXPECT_TRUE(book.add_order(&bid).empty());
+    Order replacement = make_order(3, Side::SELL, 600, 20);
+    auto next = book.add_order(&replacement);
+    ASSERT_EQ(next.size(), 1u);
+    EXPECT_EQ(next[0].quantity, 20u);
+}
+
+TEST(OrderBook, MarketOrderExpiresOnEmptyBook) {
+    OrderBook book;
+    Order buy = make_order(1, Side::BUY, 500, 10);
+    buy.type = OrderType::MARKET;
+    EXPECT_TRUE(book.add_order(&buy).empty());
+    EXPECT_EQ(buy.remaining_qty, 10u);
+
+    Order sell = make_order(2, Side::SELL, 500, 10);
+    EXPECT_TRUE(book.add_order(&sell).empty());
+    auto trades = book.add_order(&buy);
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_TRUE(buy.is_filled());
+}
+
+TEST(OrderBook, LevelQuantityExceedsUint32Max) {
+    PriceLevel level;
+    Order first = make_order(1, Side::BUY, 500, UINT32_MAX);
+    Order second = make_order(2, Side::BUY, 500, 10);
+
+    level.push_back(&first);
+    level.push_back(&second);
+    EXPECT_EQ(level.total_qty, uint64_t{UINT32_MAX} + 10);
+    level.remove(&second);
+    EXPECT_EQ(level.total_qty, UINT32_MAX);
+    level.remove(&first);
+    EXPECT_EQ(level.total_qty, 0u);
+}

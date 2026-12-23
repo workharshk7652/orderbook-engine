@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow.
 
-**Next up is 1.4A.** Await “Proceed with Module 1.4A”. Module 1 is in progress. All entries from 1.4A onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 1.4B, partial cancellation.** Await the next command. Module 1 is in progress. All entries from 1.4B onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -30,9 +30,11 @@ The engine, benchmark and three test executables built. All 3 CTest targets pass
 - **1.2 complete (0d63a68).** Match directly at resting prices in price-time order. Only residual limit quantity enters the book, avoiding insertion and removal for fully executable orders. Tests cover both sweep directions, timestamps and residual handling.
 - **1.3 complete (9d48271).** Retain stable map iterators in the ID index while preserving Order layout. Hash lookup, FIFO unlink and iterator erasure give expected amortized O(1) cancellation. Tests cover head, middle and tail removal, level recreation and growth by 4,096 orders.
 
-### 1.4A. Market orders and aggregate overflow
+### 1.4A. Market orders and aggregate overflow — complete
 
-Accept valid market orders using the existing match loop. Bypass the limit-price restriction for markets while preserving best price, FIFO and resting execution prices. Expire any remainder without resting or indexing it. Retain unfilled quantity for reporting. Widen PriceLevel::total_qty from uint32_t to uint64_t. Test buys and sells, multiple levels, insufficient liquidity, empty books, absence of resting market orders and aggregate totals beyond UINT32_MAX. Leave allocator and gateway design unchanged.
+The shared matching loop ignores market prices and preserves best-price FIFO execution at resting prices. Only limits can rest. Unfilled market quantity stays in remaining_qty for reporting and the ID is immediately reusable. PriceLevel::total_qty is now uint64_t while individual quantities remain uint32_t. Allocator and gateway behavior is unchanged. Explicit expiry responses remain in 3.4.
+
+All four new cases failed before implementation and passed afterward with `./build-debug/test_order_book --gtest_filter='OrderBook.Market*:OrderBook.LevelQuantity*'`. They cover a multi-level buy with FIFO, a sell exhausting bids, empty-book expiry, ID reuse and level totals above UINT32_MAX through removal. The three baseline commands above passed with 3/3 CTest targets and 34/34 cases (21 OrderBook, 6 SPSC, 7 SlabAllocator). No sanitizer or benchmark run.
 
 ### 1.4B. Partial cancellation
 
@@ -112,7 +114,6 @@ Update this register with evidence as work progresses.
 
 | Current issue | Target |
 |---|---|
-| Market orders rejected and 32-bit aggregate quantity can wrap | 1.4A |
 | Partial cancellation and amendments absent | 1.4B–C |
 | Symbol isolation missing and deeper displays show highest asks | 1.5 |
 | Processed pool slots lack safe reclamation | 2.1–2.4 |
