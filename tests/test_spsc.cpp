@@ -1,7 +1,7 @@
 
 #include "spsc_queue.hpp"
 #include "order_queue.hpp"
-#include "fix_parser.hpp"
+#include "lobster_parser.hpp"
 #include <algorithm>
 #include <limits>
 #include <memory>
@@ -120,8 +120,9 @@ TEST(SPSC, OrderEventSurvivesProducerAndRingReuse) {
     EXPECT_LT(sizeof(OrderEvent), sizeof(Order));
 
     SPSCQueue<OrderEvent, 2> queue;
-    OrderEvent event{};
-    ASSERT_TRUE(LobsterParser::parse_row("1.5,1,42,100,500,-1", &event));
+    auto message = LobsterParser::parse_row("1.5,1,42,100,500,-1");
+    ASSERT_TRUE(message);
+    auto event = message->matching_event().value();
     ASSERT_TRUE(queue.push(event));
     event = {};
     auto first = queue.pop();

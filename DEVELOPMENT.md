@@ -281,3 +281,19 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** All 82 functional cases passed, including 20 gateway suite runs. Four live streams received 1,266 of 1,266 processed results on SIGTERM. TSan passed 12 queue tests and synthetic replay.
 
 **Limitations** Full gateway TSan reported gRPC epoll and protobuf buffer races across separate runs. Both TCP shutdown tests passed with uninstrumented modules ignored. Blocking input can delay shutdown and the two-second RPC grace period limits reply delivery.
+
+## 4.1. Parse LOBSTER messages precisely
+
+**Objective** Preserve historical event meaning and exact numeric fields before matching or reconstruction.
+
+**Previous implementation** The misleadingly named FIX header used strtod on a truncated buffer, accepted trailing junk and turned partial cancellations into full deletions. Display divided prices by 100.
+
+**Solution** Parse six borrowed fields into a typed value with from_chars. Scale fractional seconds to nanoseconds using integers, retain prices in ten-thousandths and distinguish all seven message types. Only submissions and full deletions have matching commands.
+
+**Technical takeaway** Parsing a row of length L costs O(L) time and O(1) auxiliary space. Field views expire with the row. The queue receives independent numeric values.
+
+**Example** 34200.00424 becomes 34,200,004,240,000 ns. Price 5853301 displays as 585.3301.
+
+**Results** All 90 cases passed. An independent Python check matched every field of 400,391 AAPL messages. All 10,000 generated commands reached the engine.
+
+**Limitations** Existing synthetic type-2 deletions require regeneration. Partial cancellations and recorded executions await historical reconstruction. No speedup measured.

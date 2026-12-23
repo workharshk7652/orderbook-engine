@@ -2,7 +2,7 @@
 #include "order.hpp"
 #include "order_book.hpp"
 #include "slab_allocator.hpp"
-#include "fix_parser.hpp"
+#include "lobster_parser.hpp"
 
 #include <benchmark/benchmark.h>
 #include <fstream>
@@ -39,11 +39,11 @@ static void load_data() {
 // ---- Benchmark: order parsing only ----
 static void BM_ParseOrder(benchmark::State& state) {
     load_data();
-    OrderEvent dummy{};
     size_t idx = 0;
     for (auto _ : state) {
         std::string_view sv(g_lines[idx % g_lines.size()]);
-        LobsterParser::parse_row(sv, &dummy);
+        auto message = LobsterParser::parse_row(sv);
+        benchmark::DoNotOptimize(message);
         idx++;
     }
     state.SetItemsProcessed(state.iterations());
@@ -67,10 +67,11 @@ static void BM_FullEngine(benchmark::State& state) {
         );
 
         for (size_t i = 0; i < count; i++) {
-            OrderEvent event{};
-            if (!LobsterParser::parse_row(g_lines[i], &event)) continue;
+            auto message = LobsterParser::parse_row(g_lines[i]);
+            auto event = message ? message->matching_event() : std::nullopt;
+            if (!event) continue;
 
-            if (!book.add_event(event, fills)) break;
+            if (!book.add_event(*event, fills)) break;
         }
     }
 

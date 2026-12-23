@@ -78,7 +78,11 @@ target_link_libraries(test_allocator
 add_executable(test_grpc_gateway tests/test_grpc_gateway.cpp)
 target_link_libraries(test_grpc_gateway grpc_gateway GTest::GTest GTest::Main)
 
+add_executable(test_lobster_parser tests/test_lobster_parser.cpp)
+target_link_libraries(test_lobster_parser GTest::GTest GTest::Main Threads::Threads)
+
 enable_testing()
+add_test(NAME LobsterParserTests COMMAND test_lobster_parser)
 add_test(NAME GrpcGatewayTests COMMAND test_grpc_gateway)
 set_tests_properties(GrpcGatewayTests PROPERTIES TIMEOUT 30)
 add_test(NAME OrderBookTests  COMMAND test_order_book)

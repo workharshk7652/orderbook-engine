@@ -4,6 +4,8 @@
 #include <cstdint>      // uint64_t, int64_t, uint32_t
 #include <cstddef>      // size_t
 
+inline constexpr int64_t PRICE_SCALE = 10'000;
+
 enum class Side : uint8_t {
     BUY = 0,
     SELL = 1
@@ -37,7 +39,7 @@ struct alignas(64) Order {
     }
 
     double price_as_double() const {
-        return static_cast<double>(price) / 100.0;
+        return static_cast<double>(price) / PRICE_SCALE;
     }
 };
 

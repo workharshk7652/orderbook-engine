@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow. Append verified results and engineering decisions to [DEVELOPMENT.md](DEVELOPMENT.md) after each completed submodule.
 
-**Next up is 4.1, LOBSTER reader and event mapping.** Await the next command. All entries from 4.1 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 4.2, historical reconstruction.** Await the next command. All entries from 4.2 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -21,7 +21,7 @@ The engine, benchmark and three test executables built. All 3 CTest targets pass
 - src/main.cpp runs the matching thread and verifies Linux worker affinity at startup. Synthetic or historical input and the alternative gRPC path feed OrderEvent values through include/order_queue.hpp and include/spsc_queue.hpp, a ring with acquire/release publication and separate aligned counters.
 - include/order.hpp defines a 64-byte aligned Order. include/order_book.hpp holds ordered bid and ask maps with intrusive doubly linked FIFO lists. A hash index maps active IDs to order pointers and price-level iterators. Matching has a single owner. Queue progress guarantees require separate verification.
 - include/slab_allocator.hpp provides an mmap-backed pool with an intrusive free list. src/grpc_gateway.cpp implements the RPCs in proto/order.proto.
-- include/fix_parser.hpp contains LobsterParser for LOBSTER CSV. It currently admits event types 1–3 and provides no FIX protocol support. simulator/market_sim.py generates synthetic data and simulator/feed_engine.py feeds the engine.
+- include/lobster_parser.hpp reads LOBSTER message types 1–7. Only submissions and full deletions enter simulated matching. simulator/market_sim.py generates synthetic data and simulator/feed_engine.py feeds the engine.
 - tests/ covers the book, ring and pool. bench/bench_engine.cpp registers BM_ParseOrder and BM_FullEngine. Their methodology remains unverified.
 
 ## 1. Matching correctness
@@ -230,7 +230,14 @@ After startup mapping retries, TSan passed 12 queue cases and synthetic replay (
 
 ## 4. Historical data and simulation
 
-- **4.1** Rename the LOBSTER reader and test event mapping, precise timestamps, integer price scaling and malformed rows. Document parsing and copying boundaries.
+### 4.1. LOBSTER reader and event mapping — complete
+
+Following the [LOBSTER message format](https://php.lobsterdata.com/info/DataStructure.php), the parser distinguishes submissions, partial cancellations, deletions, visible and hidden executions, crosses and halt indicators. It validates six complete fields, seconds within a day and up to nine fractional digits. Integer prices retain their 10,000 scale through display. Type 7 preserves the signed status code. Simulated full cancellations now use type 3. Older synthetic files using type 2 for deletion need regeneration.
+
+getline owns the row buffer. Six string views borrow its characters during parsing. from_chars converts to independent scalar values, without a timestamp scratch buffer. The optional message owns no references. The simulation adapter copies types 1 and 3 into queue events. Other types and malformed rows still share the skipped count. Producer and engine totals use synchronized output after interleaving was observed.
+
+Baseline Debug commands passed 6/6 targets and 90 cases (7 parser, 44 book, 12 queue, 12 allocator, 12 gateway, 3 affinity). `./build-debug/test_lobster_parser` passed 7/7. A temporary field comparison with Python Decimal and int matched all 400,391 local AAPL rows. `./build-debug/engine data/AAPL*.csv` processed 362,141 submissions and deletions and skipped 38,250 other messages (3,260 partial cancellations, 23,658 visible and 11,332 hidden executions). Trades are simulated. A seed-41 simulator run processed 6,994 submissions and 3,006 deletions, skipping only the header. No sanitizer or performance measurement.
+
 - **4.2** Separate historical reconstruction from simulated matching. Apply submissions, partial cancellations, deletions and recorded executions directly. Never regenerate historical trades through matching. Document missing initial state and depth limits.
 - **4.3** Compare reconstructable levels against corresponding LOBSTER snapshots. Explain discrepancies and count processed, skipped, rejected and unsupported events separately.
 - **4.4** Retain and validate geometric Brownian motion for mid-price, Ornstein–Uhlenbeck spreads and intraday arrival intensity. Distinguish fixed-count conditional sampling from unconditional Poisson arrivals. Track active orders for realistic cancellations. Reproduce configurable workload mixes with fixed seeds.
@@ -280,6 +287,6 @@ Update this register with evidence as work progresses.
 |---|---|
 | Resolve gRPC and protobuf transport TSan reports with instrumented dependencies | 5.4 |
 | Legacy trade-only APIs and is_filled() still lack lifecycle detail. Use process_event for outcomes | 5.2 |
-| Misleading parser name and incomplete historical event semantics | 4.1–4.3 |
+| Historical reconstruction and snapshot validation | 4.2–4.3 |
 | Differential and stress coverage incomplete | 5 |
 | Existing benchmark methodology unverified | 6–7 |

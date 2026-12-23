@@ -3,13 +3,14 @@
 #include "order_book.hpp"
 #include "order_queue.hpp"
 #include "slab_allocator.hpp"
-#include "fix_parser.hpp" 
+#include "lobster_parser.hpp"
 #include "grpc_gateway.hpp" 
 
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <syncstream>
 #include <fstream>
 #include <string>
 #include <thread>
@@ -139,23 +140,20 @@ void producer_fn(int cpu) {
     } else {
         std::string line;
         while (!shutdown_requested.load() && std::getline(file, line)) {
-            // trim Windows \r if present
-            if (!line.empty() && line.back() == '\r')
-                line.pop_back();
-
-            OrderEvent event{};
-            if (!LobsterParser::parse_row(line, &event)) {
+            auto message = LobsterParser::parse_row(line);
+            auto event = message ? message->matching_event() : std::nullopt;
+            if (!event) {
                 skipped++;
                 continue;
             }
 
-            order_queue.submit(event);
+            order_queue.submit(*event);
             sent++;
         }
     }
 
     order_queue.close();
-    std::cout << "[producer] sent="    << sent
+    std::osyncstream(std::cout) << "[producer] sent="    << sent
               << "  skipped=" << skipped << "\n";
 }
 
@@ -189,7 +187,7 @@ void engine_fn(int cpu) {
     if (exhausted)
         std::cerr << "[engine] pool exhausted, rejected=" << exhausted << "\n";
     total_trades.store(trades, std::memory_order_relaxed);
-    std::cout << "[engine]   processed=" << processed
+    std::osyncstream(std::cout) << "[engine]   processed=" << processed
               << "  trades=" << trades << "\n";
 }
 
@@ -247,7 +245,7 @@ int main(int argc, char* argv[]) {
         // ---- file replay mode (M4/M5 — unchanged) ----
         g_data_path = data_path;
 
-        std::cout << "Order book engine — M4 (FIX parser + Lobster)\n";
+        std::cout << "Order book engine — M4 (LOBSTER CSV)\n";
         std::cout << "sizeof(Order)  = " << sizeof(Order) << " bytes\n";
         std::cout << "Data file:     " << g_data_path << "\n\n";
 

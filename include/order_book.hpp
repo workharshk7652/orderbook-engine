@@ -11,6 +11,7 @@
 #include <vector>
 #include <cstdint>
 #include <iostream>
+#include <iomanip>
 #include <algorithm>
 #include <iterator>
 
@@ -251,14 +252,21 @@ public:
     }
 
     void print_book() const {
+        auto print_level = [](const PriceLevel& level) {
+            const char fill = std::cout.fill('0');
+            std::cout << "    " << level.price / PRICE_SCALE << '.'
+                      << std::setw(4) << level.price % PRICE_SCALE
+                      << "  qty=" << level.total_qty << "\n";
+            std::cout.fill(fill);
+        };
+
         std::cout << "\n=== ORDER BOOK ===\n";
         std::cout << "  ASK side (sellers):\n";
 
         int count = 0;
         for (auto it = ask_levels.begin();
              it != ask_levels.end() && count < 5; ++it, ++count) {
-            std::cout << "    ₹" << it->second.price / 100.0
-                      << "  qty=" << it->second.total_qty << "\n";
+            print_level(it->second);
         }
 
         std::cout << "  ---------- SPREAD ----------\n";
@@ -267,8 +275,7 @@ public:
         count = 0;
         for (auto it = bid_levels.rbegin();
              it != bid_levels.rend() && count < 5; ++it, ++count) {
-            std::cout << "    ₹" << it->second.price / 100.0
-                      << "  qty=" << it->second.total_qty << "\n";
+            print_level(it->second);
         }
         std::cout << "==================\n\n";
     }

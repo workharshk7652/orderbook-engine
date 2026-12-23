@@ -232,8 +232,8 @@ def generate_orders(n_target: int, output_path: str):
             cancel_idx = np.random.randint(len(active_order_ids))
             cancel_id  = active_order_ids.pop(cancel_idx)
 
-            # Lobster type 2 = cancel, type 3 = delete
-            event_type = 2
+            # Removing the entire ID is a LOBSTER deletion.
+            event_type = 3
             # direction doesn't matter for cancel but must be valid
             direction  = 1
             price_fp   = int(mid * PRICE_SCALE)

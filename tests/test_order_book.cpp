@@ -757,6 +757,16 @@ TEST(OrderBook, SymbolBindingSurvivesEmptyBook) {
     EXPECT_TRUE(book.check_invariants());
 }
 
+TEST(OrderBook, DisplayPreservesFourDecimalPrices) {
+    auto bid = make_order(1, Side::BUY, 5850001, 10);
+    OrderBook book;
+    book.add_order(&bid);
+    testing::internal::CaptureStdout();
+    book.print_book();
+    auto output = testing::internal::GetCapturedStdout();
+    EXPECT_NE(output.find("585.0001  qty=10"), std::string::npos);
+}
+
 TEST(OrderBook, DisplayShowsFiveLowestAsks) {
     OrderBook book;
     Order asks[6]{};
