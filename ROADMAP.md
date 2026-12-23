@@ -2,7 +2,7 @@
 
 Personal portfolio project for HFT, quant developer and C++ systems interviews. Preserve working functionality and prioritize correctness, simplicity, measurable performance and interview relevance. Fix confirmed memory safety, race and matching bugs. Avoid production feature expansion, unnecessary abstractions, exhaustive edge cases and large refactors. Follow [AGENTS.md](AGENTS.md) and update [DEVELOPMENT.md](DEVELOPMENT.md) after each submodule.
 
-**Next up is Module 7.4, cancellation benchmarks.** Await the next command. Modules 7–8 are pending. Keep checks practical, reuse completed results and report significant blockers after limited investigation.
+**Next up is Module 7.5, end-to-end benchmarks.** Await the next command. Modules 7–8 are pending. Keep checks practical, reuse completed results and report significant blockers after limited investigation.
 
 ## 0. Reproducible baseline — complete
 
@@ -412,8 +412,28 @@ Same WSL2 host and GCC 12.4 -O2 build as 7.1. The producer ran on logical CPU 0 
 
 Throughput by run was 20.1635, 19.7937, 36.7372, 19.8825 and 20.2361 million events/s. The p50 values by run were 412, 32,321, 601, 411 and 411 ns. The p99 values were 104,018, 1,450,577, 250,155, 247,135 and 127,052 ns. Queue buildup and scheduling can affect these busy-loop results. The run measures the queue path without parsing or matching. A one-CPU mask was rejected as expected. All FIFO checks passed across 21 million dequeues, including warm-up, in ten passes. All 12 queue tests and 140 Debug cases passed.
 
-### Remaining benchmarks
-- **7.4 Cancellation** Measure successful cancellation cost at documented book sizes.
+### 7.4. Cancellation cost — complete
+
+Each pass starts with a full prewarmed pooled bid book with eight orders per price level. A deterministic stride of 40,503 visits each ID once in the power-of-two book. Time the full drain using ID-only cancellations. One cancellation in eight removes a level. Timing includes lookup, unlinking, index erasure, level removal where applicable and slot reclamation. Refilling and invariant checks are outside timing. Every pass checks the successful cancellation count and empty slab.
+
+```sh
+cmake --build build-release --target bench_cancel -j4
+taskset -c 2 ./build-release/bench_cancel --benchmark_min_time=0.25s \
+    --benchmark_min_warmup_time=0.1 --benchmark_repetitions=5 \
+    --benchmark_enable_random_interleaving=true --benchmark_out=/tmp/cancel74.json --benchmark_out_format=json
+```
+
+Same WSL2 host, GCC 12.4, -O2 and logical CPU 2 as 7.1. The installed Google Benchmark library reported a Debug build.
+
+| Starting orders | Starting levels | Drains per run | Median ns/cancel | Range across five runs |
+|---|---:|---:|---:|---:|
+| 1,024 | 128 | 4,197 | 80.31 | 79.46–84.81 |
+| 8,192 | 1,024 | 305 | 135.69 | 132.75–143.59 |
+| 65,536 | 8,192 | 10 | 495.34 | 453.03–573.93 |
+
+Each run value divides total drain time by the successful cancellation count. Book size decreases during a pass, so these are costs for draining from a specified starting size. Individual cancellation latency and the cause of the larger-book cost were outside this measurement. All nine cancellation-filtered cases and all 140 Debug cases passed.
+
+### Remaining benchmark
 - **7.5 End to end** Measure throughput and latency across the chosen engine path. Distinguish events, rejections and trades.
 
 Record hardware, OS, compiler flags, commands, workload, seeds and sample counts. Use a few repeat runs, median and p99 where supported. Report variation, timing boundaries and WSL limitations. Avoid unsupported speedup claims.

@@ -465,3 +465,17 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** Median throughput was 20.16 million events/s across five runs. Median run p99 latency was 247.14 µs with substantial run-to-run variation. All 140 Debug cases passed.
 
 **Limitations** This is unpaced, single-producer load on WSL2. Latency includes probe overhead and depends on backlog and scheduling.
+
+## 7.4. Benchmark full cancellations
+
+**Objective** Measure success-path cancellation cost at documented starting book sizes.
+
+**Previous implementation** Existing tests verified cancellation and slot release. The allocation probe counted allocator calls without timing the operation.
+
+**Solution** Prepopulate eight orders per level and drain the book in a deterministic ID permutation. Time only the drain and verify the successful count and reclaimed slots.
+
+**Technical takeaway** Full cancellation combines an ID lookup, FIFO unlink, index erasure and slab reclaim. The final order at a price also removes the price level.
+
+**Results** Median drain cost was 80.31, 135.69 and 495.34 ns/cancel for starting sizes of 1,024, 8,192 and 65,536 orders. All 140 Debug cases passed.
+
+**Limitations** These aggregate averages describe shrinking one-sided books and one cancellation order on WSL2. They do not provide individual tail latency.

@@ -58,6 +58,8 @@ endif()
 
 find_package(benchmark QUIET)
 if(benchmark_FOUND)
+    add_executable(bench_cancel bench/bench_cancel.cpp)
+    target_link_libraries(bench_cancel PRIVATE benchmark::benchmark Threads::Threads)
     add_executable(bench_allocator bench/bench_allocator.cpp)
     target_link_libraries(bench_allocator PRIVATE benchmark::benchmark Threads::Threads)
     add_executable(bench_engine bench/bench_engine.cpp)
