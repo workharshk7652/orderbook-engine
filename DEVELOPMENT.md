@@ -377,3 +377,19 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** Eight seeds matched across 80,000 operations. All 132 cases passed and focused UBSan passed 8/8.
 
 **Limitations** Finite seeds and a small pool cannot establish equivalence across all workloads. The harness exercises single-threaded matching.
+
+## 5.3. Stress FIFO and pooled order reuse
+
+**Objective** Verify matching and reclamation under deep queues, repeated slot reuse and extreme values.
+
+**Previous implementation** Differential tests used a 16-slot pool. Existing reuse cases exercised simple fills with limited amendment churn.
+
+**Solution** Exercise the full production pool, a two-slot book for one million operations, 65,536 same-price amendments, 8,192 price levels, empty books and integer boundaries. Check fills, live slots and invariants at each phase.
+
+**Technical takeaway** Reusing storage must preserve logical arrival order. Phase-boundary invariant scans keep deep tests linear in the number of orders checked per phase. Small books can afford checks every cycle.
+
+**Example** After replacing odd IDs at one price, surviving even IDs must execute before all reinserted odd IDs, regardless of their slab addresses.
+
+**Results** All 138 Debug cases passed. Six stress cases passed five Release repetitions. Every two-slot cycle finished empty.
+
+**Limitations** These deterministic single-threaded tests measure correctness under load. They establish no throughput, latency or concurrency guarantees.

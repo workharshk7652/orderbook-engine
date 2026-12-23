@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow. Append verified results and engineering decisions to [DEVELOPMENT.md](DEVELOPMENT.md) after each completed submodule.
 
-**Next up is 5.3, edge cases and stress tests.** Await the next command. All entries from 5.3 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 5.4, sanitizer validation.** Await the next command. All entries from 5.4 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -304,7 +304,21 @@ Debug baseline passed 11/11 targets and 132 cases. All 80,000 operations matched
 
 All eight seeds also passed a focused UBSan run using `g++ -std=c++20 -g -O1 -fsanitize=undefined -fno-sanitize-recover=all -Iinclude tests/test_differential.cpp -lgtest_main -lgtest -pthread -o /tmp/differential52 && /tmp/differential52`.
 
-- **5.3** Stress cancellation, amendments, duplicates, extreme quantities, empty books, partial fills, exhaustion and sustained reuse.
+### 5.3. Edge cases and stress tests — complete
+
+Six deterministic pooled-book tests check exact results, slab occupancy and invariants. The production-capacity case fills 500,000 slots, rejects an extra order, replaces the odd IDs and checks all 500,000 FIFO fills. The two-slot case runs 100,000 cycles of ten operations covering duplicates, exhaustion, partial fills, cancellation, amendments and ID reuse. Each cycle ends with no live slots.
+
+Another case amends 4,096 orders in reverse order for 16 rounds, then verifies the precise fill order and size. Other cases check a sweep across 8,192 price levels, empty-book expiry and stale requests on both sides, and UINT32_MAX quantities at INT64_MAX price with UINT64_MAX ID and timestamp.
+
+```sh
+./build-debug/test_order_book_stress
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release --target test_order_book_stress -j$(nproc)
+./build-release/test_order_book_stress --gtest_repeat=5 --gtest_break_on_failure
+```
+
+The baseline Debug commands passed 12/12 targets and 138 cases. The direct production book run passed 44/44. All six stress cases passed in Debug and in each of five Release repetitions. No production changes, sanitizer run or performance measurements in this step.
+
 - **5.4** Run ASan, UBSan and TSan in appropriate separate builds. Record commands, test counts, seeds, findings and limitations. Clean runs cannot prove correctness.
 
 ## 6. Benchmark fundamentals and instrumentation
@@ -344,5 +358,4 @@ Update this register with evidence as work progresses.
 | Current issue | Target |
 |---|---|
 | Resolve gRPC and protobuf transport TSan reports with instrumented dependencies | 5.4 |
-| Dedicated edge cases and sustained stress coverage pending | 5.3 |
 | Existing benchmark methodology unverified | 6–7 |

@@ -90,7 +90,11 @@ target_link_libraries(test_reference_matcher GTest::GTest GTest::Main Threads::T
 add_executable(test_differential tests/test_differential.cpp)
 target_link_libraries(test_differential GTest::GTest GTest::Main Threads::Threads)
 
+add_executable(test_order_book_stress tests/test_order_book_stress.cpp)
+target_link_libraries(test_order_book_stress GTest::GTest GTest::Main Threads::Threads)
+
 enable_testing()
+add_test(NAME OrderBookStressTests COMMAND test_order_book_stress)
 add_test(NAME DifferentialTests COMMAND test_differential)
 add_test(NAME ReferenceMatcherTests COMMAND test_reference_matcher)
 add_test(NAME HistoricalBookTests COMMAND test_historical_book)
