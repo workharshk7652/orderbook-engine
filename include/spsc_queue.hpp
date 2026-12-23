@@ -1,11 +1,13 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 
+// One producer owns tail and one consumer owns head. Serialize any role handoff.
 template<typename T, size_t N>
 class SPSCQueue {
 
@@ -22,47 +24,46 @@ class SPSCQueue {
 
 public:
 
+    SPSCQueue() = default;
+    explicit SPSCQueue(uint64_t initial_position)
+        : head_(initial_position), tail_(initial_position) {}
+
     bool push(const T& item) {
-
         const uint64_t t = tail_.load(std::memory_order_relaxed);
-
         const uint64_t h = head_.load(std::memory_order_acquire);
 
-        if(t-h >= N) return false;
+        // Unsigned distance stays valid across rollover while at most N slots are live.
+        if (t - h >= N) return false;
 
-        slots_[t & (N-1)] = item;
-
-        tail_.store(t+1, std::memory_order_release);
-
+        slots_[t & (N - 1)] = item;
+        tail_.store(t + 1, std::memory_order_release); // Publish the completed write.
         return true;
     }
 
     std::optional<T> pop() {
-
         const uint64_t h = head_.load(std::memory_order_relaxed);
-
         const uint64_t t = tail_.load(std::memory_order_acquire);
+        if (h == t) return std::nullopt;
 
-        if(h == t) return std::nullopt;
-
-        T item = slots_[h & (N-1)];
-
-        head_.store(h+1, std::memory_order_release);
-
+        T item = slots_[h & (N - 1)];
+        head_.store(h + 1, std::memory_order_release); // Allow reuse only after the copy.
         return item;
     }
 
     uint64_t size_approx() const {
-        
-        const uint64_t h = head_.load(std::memory_order_relaxed);
+        // The producer can publish more than N items between an observer's two loads.
+        const uint64_t h = head_.load(std::memory_order_acquire);
         const uint64_t t = tail_.load(std::memory_order_relaxed);
-        return t-h;
+        return std::min<uint64_t>(t - h, N);
     }
 
     bool empty() const {
         return size_approx() == 0;
     }
 
-    static constexpr size_t capacity() { return N;}
+    bool counters_lock_free() const {
+        return head_.is_lock_free() && tail_.is_lock_free();
+    }
 
+    static constexpr size_t capacity() { return N; }
 };

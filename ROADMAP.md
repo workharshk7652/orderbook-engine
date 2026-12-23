@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow. Append verified results and engineering decisions to [DEVELOPMENT.md](DEVELOPMENT.md) after each completed submodule.
 
-**Next up is 3.1, SPSC correctness.** Await the next command. Module 2 is complete. All entries from 3.1 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 3.2, cache locality and CPU affinity.** Await the next command. Module 3 is in progress. All entries from 3.2 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -164,7 +164,25 @@ The baseline Debug commands passed 3/3 CTest targets and 63/63 tests (43 book, 8
 
 ## 3. Concurrency and networking
 
-- **3.1** Explain acquire/release happens-before relationships and producer/consumer ownership. Test usable capacity and wraparound. Verify target atomic lock-free guarantees.
+### 3.1. SPSC correctness — complete
+
+The file producer or serialized RPC handlers own tail. Only the engine owns head. The RPC mutex orders handoffs between publishing threads. Each role reads its own counter relaxed. The slot write happens before the consumer reads it through the release store and acquire load of tail. The consumer finishes copying before releasing head. The producer acquires head before reusing that slot. These two directions protect the non-atomic payload. The existing push and pop ordering was retained.
+
+For a power-of-two capacity N, masking selects the slot while unsigned tail minus head distinguishes empty (0) and full (N) across counter rollover. All N slots are usable. A third-party observer can read an old head and a newer tail spanning multiple cycles. In five pre-fix Debug trials a four-slot ring reported peaks of 66, 56, 52, 56 and 182. This was an observation error. size_approx now acquires head to order the following tail sample after the publications already consumed, and caps the estimate at N. Neither size_approx nor empty provides a consistent snapshot during concurrent updates. Use push/pop outcomes for flow control and a separate completion signal for shutdown.
+
+On x86-64 WSL2 with GCC 12.4, std::atomic<uint64_t>::is_always_lock_free and both actual counters' is_lock_free() returned true. Ring operations on OrderEvent take O(1) steps. OrderQueue::submit retries on a full queue and RPC publication uses a mutex. No end-to-end lock-free guarantee follows.
+
+The baseline Debug commands and `./build-debug/test_spsc` passed 3/3 targets and 66/66 cases (43 book, 11 SPSC, 12 allocator). The concurrent test compares every field of 100,000 ordered events across uint64_t rollover. Both rollover tests passed 50/50 Release repetitions (5 million events in the concurrent case). Synthetic replay processed 100,000 orders and 50,000 trades. A queue-only TSan run passed 11/11 with no reported race after four startup failures from unexpected memory mappings. Full shutdown and RPC validation remain in 3.3–3.5.
+
+```sh
+cmake --build build-release --target test_spsc -j$(nproc)
+timeout 60 ./build-release/test_spsc --gtest_filter='SPSC.ConcurrentEvents*:SPSC.FullCapacityAcross*' --gtest_repeat=50
+g++ -std=c++20 -O1 -g -fsanitize=thread -fno-omit-frame-pointer -no-pie -Iinclude tests/test_spsc.cpp -lgtest_main -lgtest -pthread -o /tmp/test_spsc_tsan
+timeout 45 /tmp/test_spsc_tsan
+```
+
+### Remaining concurrency work
+
 - **3.2** Review alignment, false sharing and spin waits. Check affinity return values and actual CPU placement.
 - **3.3** Choose the simplest safe sequencing path for concurrent gRPC calls. Enforce queue ownership and define bounded backpressure. Test concurrent producers and saturation.
 - **3.4** Return actual engine outcomes for accepted, rejected, resting, partially filled, fully filled, cancelled and expired orders. Test RPC results through processing beyond enqueue.

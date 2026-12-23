@@ -2,6 +2,8 @@
 #include "spsc_queue.hpp"
 #include "order_queue.hpp"
 #include "fix_parser.hpp"
+#include <algorithm>
+#include <limits>
 #include <memory>
 #include <type_traits>
 #include "order.hpp"
@@ -75,7 +77,6 @@ TEST(SPSC, ConcurrentProducerConsumer) {
     static constexpr size_t N = 100000;
     SPSCQueue<uint64_t, 4096> q;
 
-    std::atomic<bool> done{false};
     uint64_t sum_produced = 0;
     uint64_t sum_consumed = 0;
 
@@ -87,7 +88,6 @@ TEST(SPSC, ConcurrentProducerConsumer) {
             }
             sum_produced += i;
         }
-        done.store(true, std::memory_order_release);
     });
 
     // consumer: pop all, sum them
@@ -105,7 +105,6 @@ TEST(SPSC, ConcurrentProducerConsumer) {
     producer.join();
     consumer.join();
 
-    // if any item was lost or duplicated, sums won't match
     EXPECT_EQ(sum_produced, sum_consumed);
 }
 
@@ -174,4 +173,76 @@ TEST(SPSC, OrderQueueAcceptsBeyondPoolCapacity) {
         ASSERT_TRUE(item);
         EXPECT_EQ(item->type, type);
     }
+}
+
+TEST(SPSC, ConcurrentEventsPreserveSequenceAndBoundOccupancy) {
+    constexpr uint64_t count = 100'000;
+    SPSCQueue<OrderEvent, 4> queue(std::numeric_limits<uint64_t>::max() - count / 2);
+    std::atomic<bool> done{false};
+    std::vector<OrderEvent> received(count);
+
+    std::thread producer([&] {
+        for (uint64_t i = 0; i < count; ++i) {
+            OrderEvent event{i, static_cast<int64_t>(500 + i), i * 10,
+                             static_cast<uint32_t>(i + 1), 1,
+                             i % 2 ? Side::SELL : Side::BUY, OrderType::LIMIT};
+            while (!queue.push(event))
+                std::this_thread::yield();
+        }
+    });
+    std::thread consumer([&] {
+        for (auto& event : received) {
+            auto item = queue.pop();
+            while (!item) {
+                std::this_thread::yield();
+                item = queue.pop();
+            }
+            event = *item;
+        }
+        done.store(true, std::memory_order_release);
+    });
+
+    uint64_t peak = 0;
+    while (!done.load(std::memory_order_acquire))
+        peak = std::max(peak, queue.size_approx());
+
+    producer.join();
+    consumer.join();
+    EXPECT_LE(peak, queue.capacity());
+    EXPECT_TRUE(queue.empty());
+    for (uint64_t i = 0; i < count; ++i) {
+        const auto& event = received[i];
+        ASSERT_EQ(event.id, i);
+        ASSERT_EQ(event.price, static_cast<int64_t>(500 + i));
+        ASSERT_EQ(event.timestamp, i * 10);
+        ASSERT_EQ(event.quantity, i + 1);
+        ASSERT_EQ(event.symbol_id, 1u);
+        ASSERT_EQ(event.side, i % 2 ? Side::SELL : Side::BUY);
+        ASSERT_EQ(event.type, OrderType::LIMIT);
+    }
+}
+
+TEST(SPSC, FullCapacityAcrossCounterRollover) {
+    SPSCQueue<int, 4> queue(std::numeric_limits<uint64_t>::max() - 1);
+    EXPECT_TRUE(queue.empty());
+    for (int i = 1; i <= 4; ++i) {
+        ASSERT_TRUE(queue.push(i));
+        EXPECT_EQ(queue.size_approx(), static_cast<uint64_t>(i));
+    }
+    EXPECT_FALSE(queue.push(99));
+    ASSERT_EQ(queue.pop(), 1);
+    EXPECT_EQ(queue.size_approx(), 3u);
+    ASSERT_TRUE(queue.push(5));
+    EXPECT_FALSE(queue.push(99));
+    for (int i = 2; i <= 5; ++i) {
+        ASSERT_EQ(queue.pop(), i);
+        EXPECT_EQ(queue.size_approx(), static_cast<uint64_t>(5 - i));
+    }
+    EXPECT_FALSE(queue.pop());
+    EXPECT_TRUE(queue.empty());
+}
+
+TEST(SPSC, CountersAreLockFreeOnTarget) {
+    SPSCQueue<OrderEvent, 2> queue;
+    EXPECT_TRUE(queue.counters_lock_free());
 }

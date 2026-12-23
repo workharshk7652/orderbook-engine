@@ -201,3 +201,19 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** Three identical probe runs showed 4 allocation calls with fresh output and 0 with reuse on the repeated eight-fill sweep. All 63 Debug tests passed. Replay produced 250,001 trades from 500,002 events.
 
 **Limitations** These counts apply to the measured C++ allocator boundary and library build. They establish no latency improvement or engine-wide allocation freedom.
+
+## 3.1. SPSC correctness
+
+**Objective** Verify publication, slot reuse, full capacity and FIFO order across unsigned counter rollover.
+
+**Previous implementation** The observer sampled two counters independently. All five pre-fix runs reported more than four items in a four-slot queue. The existing concurrent sum check could miss reordering.
+
+**Solution** Keep the release/acquire handoffs, acquire head before sampling tail for occupancy and bound the estimate by capacity. Initialize both counters near rollover in tests and compare every field in sequence.
+
+**Technical takeaway** Tail publishes a written slot. Head publishes completion of the read so the producer can reuse it. Each role owns one counter. Unsigned distance allows all N slots to be used with O(1) push and pop.
+
+**Example** An observer can sample head 10, pause through multiple fill/drain cycles, then read tail 20. The difference of 10 spans multiple states.
+
+**Results** All 66 Debug cases passed. Across 50 Release repetitions the concurrent test checked 5 million events. All 11 SPSC cases passed one TSan run. The 64-bit counters were lock-free on this x86-64 build.
+
+**Limitations** Occupancy remains approximate. TSan startup encountered intermittent mapping failures. Blocking submission, RPC sequencing and shutdown require separate validation.
