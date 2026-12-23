@@ -30,12 +30,12 @@ message TradeResult {
 }
 
 // -------------------------------------------------------
-// OrderResponse — full response to one OrderRequest
-// Contains all trades that resulted from this order
+// ACCEPTED acknowledges queue admission only. A stream returns QUEUE_FULL
+// with the rejected order ID and stays open. Neither status reports execution.
 // -------------------------------------------------------
 message OrderResponse {
     uint64              order_id = 1;
-    string              status   = 2;  // "ACCEPTED", "FILLED", "PARTIAL"
+    string              status   = 2;
     repeated TradeResult trades  = 3;  // 0 or more fills
 }
 
@@ -45,12 +45,10 @@ message OrderResponse {
 // -------------------------------------------------------
 service OrderBookService {
 
-    // PlaceOrder — client sends one order, gets response with fills
+    // A full queue returns RESOURCE_EXHAUSTED without submitting the order.
     rpc PlaceOrder (OrderRequest) returns (OrderResponse);
 
-    // StreamOrders — client streams many orders,
-    // server streams back fills as they happen
-    // More realistic for HFT — no request/response overhead
+    // Each request receives its own admission result in stream order.
     rpc StreamOrders (stream OrderRequest)
         returns (stream OrderResponse);
 }

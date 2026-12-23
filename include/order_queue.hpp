@@ -8,11 +8,17 @@
 constexpr size_t ORDER_CAPACITY = 500'000;
 
 class OrderQueue {
-    SPSCQueue<OrderEvent, 65536> events_;
+    using Ring = SPSCQueue<OrderEvent, 65536>;
+    Ring events_;
 
 public:
+    static constexpr size_t capacity() { return Ring::capacity(); }
+
+    // Both submission paths require a single producer or external serialization.
+    bool try_submit(const OrderEvent& event) { return events_.push(event); }
+
     void submit(const OrderEvent& event) {
-        while (!events_.push(event))
+        while (!try_submit(event))
             std::this_thread::yield();
     }
 

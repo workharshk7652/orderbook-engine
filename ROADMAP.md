@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow. Append verified results and engineering decisions to [DEVELOPMENT.md](DEVELOPMENT.md) after each completed submodule.
 
-**Next up is 3.3, gRPC ingress and backpressure.** Await the next command. Module 3 is in progress. All entries from 3.3 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 3.4, engine outcomes and RPC responses.** Await the next command. Module 3 is in progress. All entries from 3.4 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -191,9 +191,16 @@ Independent checks of live worker masks and /proc task processor fields gave 0/2
 
 All baseline Debug commands passed 4/4 CTest targets (66 GoogleTest cases and 3 Python integration cases). `python3 tests/test_affinity.py ./build-debug/engine -v` verified placement with restricted masks and a matching pair. CTest registers the integration suite on Linux when Python 3 is available. Synthetic replay processed 100,000 events and 50,000 trades on CPUs 0 and 2. No benchmark or sanitizer run.
 
+### 3.3. gRPC ingress and backpressure — complete
+
+The gateway is the only publisher in RPC mode. Its unary and streaming handlers take the same mutex for symbol binding and a single try_submit call. Successful pushes define the total queue order. Concurrent requests have no wall-clock or fairness guarantee. Each stream reads and acknowledges requests in sequence. The consumer never takes the gateway lock. Stream reads and writes stay outside it. File replay retains its single-producer retry loop.
+
+When the 65,536-event ring is full, PlaceOrder returns RESOURCE_EXHAUSTED. StreamOrders replies QUEUE_FULL with the order ID and continues reading. Both outcomes mean the event was not enqueued. Neither path retries automatically. An interrupted response after a successful enqueue can still leave the caller uncertain about admission. ACCEPTED confirms enqueue only. Queue saturation and resting pool exhaustion are distinct.
+
+The engine and in-process tests link the same gateway library. All four cases passed 20/20 Debug repetitions with `timeout 60 ./build-debug/test_grpc_gateway --gtest_repeat=20`. Each run checked 256 submissions across two unary and two streaming clients, per-client ordering, shared symbol enforcement, saturation and recovery, and eight unary calls racing for one slot (one accepted, seven rejected). Baseline commands passed 5/5 CTest targets, 70 GoogleTest and 3 Python cases. Synthetic replay processed 100,000 events and produced 50,000 trades. No network latency, sanitizer or shutdown-under-load run.
+
 ### Remaining concurrency work
 
-- **3.3** Choose the simplest safe sequencing path for concurrent gRPC calls. Enforce queue ownership and define bounded backpressure. Test concurrent producers and saturation.
 - **3.4** Return actual engine outcomes for accepted, rejected, resting, partially filled, fully filled, cancelled and expired orders. Test RPC results through processing beyond enqueue.
 - **3.5** Drain queues, stop threads and release shared resources in order. Verify exact concurrent sequences and shutdown under load, and run TSan.
 
@@ -247,8 +254,7 @@ Update this register with evidence as work progresses.
 
 | Current issue | Target |
 |---|---|
-| RPC acknowledgements omit engine capacity failures and shutdown coordination remains incomplete | 3.3–3.5 |
-| Serialized RPC submission needs concurrency and backpressure validation | 3.3 |
+| RPC acknowledgements omit engine capacity failures and shutdown coordination remains incomplete | 3.4–3.5 |
 | Empty trade vector conflates rejection and acceptance without fills. is_filled() cannot distinguish exact reductions from executions | 3.4 |
 | Misleading parser name and incomplete historical event semantics | 4.1–4.3 |
 | Differential and stress coverage incomplete | 5 |

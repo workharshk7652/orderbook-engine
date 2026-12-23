@@ -1,100 +1,63 @@
-
-#include <grpcpp/ext/proto_server_reflection_plugin.h>
 #include "grpc_gateway.hpp"
 
-#include "order.grpc.pb.h"
-#include "order.pb.h"
-
+#include <grpcpp/ext/proto_server_reflection_plugin.h>
 #include <grpcpp/grpcpp.h>
-#include <grpcpp/server_builder.h>
 
 #include <iostream>
 #include <memory>
-#include <mutex>
 
-// -------------------------------------------------------
-// BidiStream type alias — MUST come after proto headers
-// so orderbook:: types are already defined
-// Written on ONE line to avoid parser confusion
-// -------------------------------------------------------
-using BidiStream = grpc::ServerReaderWriter<orderbook::OrderResponse, orderbook::OrderRequest>;
+grpc::Status OrderBookServiceImpl::submit(const orderbook::OrderRequest& req) {
+    OrderEvent event{
+        .id = req.order_id(),
+        .price = req.price(),
+        .timestamp = req.timestamp(),
+        .quantity = req.quantity(),
+        .symbol_id = 1,
+        .side = req.side() == "BUY" ? Side::BUY : Side::SELL,
+        .type = req.type() == "CANCEL" ? OrderType::CANCEL
+              : req.type() == "MARKET" ? OrderType::MARKET : OrderType::LIMIT
+    };
 
-// -------------------------------------------------------
-// OrderBookServiceImpl
-// -------------------------------------------------------
-class OrderBookServiceImpl final
-    : public orderbook::OrderBookService::Service {
+    // Successful pushes under this lock define FIFO order across RPC handlers.
+    std::lock_guard lock(submit_mutex_);
+    if (!symbol_) symbol_ = req.symbol();
+    if (*symbol_ != req.symbol())
+        return {grpc::StatusCode::INVALID_ARGUMENT, "symbol mismatch"};
+    if (!queue_.try_submit(event))
+        return {grpc::StatusCode::RESOURCE_EXHAUSTED, "order queue full"};
+    return grpc::Status::OK;
+}
 
-    OrderQueue& queue_;
-    std::mutex submit_mutex_;
+grpc::Status OrderBookServiceImpl::PlaceOrder(
+    grpc::ServerContext*, const orderbook::OrderRequest* req, orderbook::OrderResponse* resp) {
+    auto status = submit(*req);
+    if (!status.ok()) return status;
 
-    void submit(const orderbook::OrderRequest& req) {
-        OrderEvent event{
-            .id = req.order_id(),
-            .price = req.price(),
-            .timestamp = req.timestamp(),
-            .quantity = req.quantity(),
-            .symbol_id = 1,
-            .side = req.side() == "BUY" ? Side::BUY : Side::SELL,
-            .type = req.type() == "CANCEL" ? OrderType::CANCEL
-                  : req.type() == "MARKET" ? OrderType::MARKET : OrderType::LIMIT
-        };
-        // Only one RPC handler can publish to the SPSC ring at a time.
-        std::lock_guard lock(submit_mutex_);
-        queue_.submit(event);
-    }
+    resp->set_order_id(req->order_id());
+    resp->set_status("ACCEPTED");
+    return grpc::Status::OK;
+}
 
-    std::once_flag bind_symbol_;
-    std::string symbol_;
+grpc::Status OrderBookServiceImpl::StreamOrders(
+    grpc::ServerContext* context,
+    grpc::ServerReaderWriter<orderbook::OrderResponse, orderbook::OrderRequest>* stream) {
+    orderbook::OrderRequest req;
+    while (stream->Read(&req)) {
+        if (context->IsCancelled())
+            return {grpc::StatusCode::CANCELLED, "stream cancelled"};
 
-    bool accepts_symbol(const std::string& symbol) {
-        // Both RPCs map the same instrument to internal symbol ID 1.
-        std::call_once(bind_symbol_, [&] { symbol_ = symbol; });
-        return symbol == symbol_;
-    }
+        auto status = submit(req);
+        if (!status.ok() && status.error_code() != grpc::StatusCode::RESOURCE_EXHAUSTED)
+            return status;
 
-public:
-    explicit OrderBookServiceImpl(OrderQueue& queue) : queue_(queue) {}
-
-    grpc::Status PlaceOrder(
-        grpc::ServerContext*           ctx,
-        const orderbook::OrderRequest* req,
-        orderbook::OrderResponse*      resp) override
-    {
-        if (!accepts_symbol(req->symbol()))
-            return {grpc::StatusCode::INVALID_ARGUMENT, "symbol mismatch"};
-
-        submit(*req);
-
-        resp->set_order_id(req->order_id());
-        resp->set_status("ACCEPTED");
-        return grpc::Status::OK;
-    }
-
-    grpc::Status StreamOrders(
-        grpc::ServerContext* ctx,
-        BidiStream*          stream) override
-    {
-        orderbook::OrderRequest  req;
         orderbook::OrderResponse resp;
-        uint64_t count = 0;
-
-        while (stream->Read(&req)) {
-            if (!accepts_symbol(req.symbol()))
-                return {grpc::StatusCode::INVALID_ARGUMENT, "symbol mismatch"};
-
-            submit(req);
-
-            count++;
-            resp.set_order_id(req.order_id());
-            resp.set_status("ACCEPTED");
-            stream->Write(resp);
-        }
-
-        std::cout << "[grpc] streamed " << count << " orders\n";
-        return grpc::Status::OK;
+        resp.set_order_id(req.order_id());
+        resp.set_status(status.ok() ? "ACCEPTED" : "QUEUE_FULL");
+        if (!stream->Write(resp))
+            return {grpc::StatusCode::CANCELLED, "stream write failed"};
     }
-};
+    return grpc::Status::OK;
+}
 
 void run_grpc_server(OrderQueue& queue) {
     std::string address("0.0.0.0:50051");

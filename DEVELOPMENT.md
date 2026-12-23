@@ -233,3 +233,19 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** Verified live placement under four masks, including single-CPU fallback. All 66 GoogleTest and 3 Python integration cases passed. Synthetic replay produced 50,000 trades from 100,000 events.
 
 **Limitations** WSL2 exposes guest topology. Startup samples cannot establish host scheduling, cache miss rates or a latency improvement.
+
+## 3.3. Bound gRPC queue admission
+
+**Objective** Preserve single-producer ordering across concurrent handlers and give clients a clear overload signal.
+
+**Previous implementation** A full ring made an RPC handler yield repeatedly while holding the publication mutex. Other handlers could wait indefinitely for the consumer.
+
+**Solution** Serialize one enqueue attempt with symbol validation. Return RESOURCE_EXHAUSTED for unary overload or a per-order QUEUE_FULL response on a stream. Keep RPC I/O outside the lock.
+
+**Technical takeaway** Successful publications define FIFO order. The ring operation is O(1), but lock acquisition and transport latency remain unbounded. The engine consumer needs no gateway mutex.
+
+**Example** Eight calls competing for the last slot produced one accepted order and seven explicit rejections. After a slot was released, the same saturated stream could submit again.
+
+**Results** All four in-process tests passed 20 repetitions, including 5,120 mixed unary and streaming submissions. The full suite passed 70 GoogleTest and 3 Python cases.
+
+**Limitations** ACCEPTED means enqueued. Engine results, disconnect ambiguity and coordinated shutdown remain separate concerns. In-process tests exclude network transport costs.

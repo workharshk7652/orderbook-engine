@@ -29,18 +29,16 @@ set(PROTO_SRCS
     proto/order.grpc.pb.cc
 )
 
-# ---- main engine binary ----
-add_executable(engine
-    src/main.cpp
-    src/grpc_gateway.cpp
-    ${PROTO_SRCS}
-)
-target_link_libraries(engine
+add_library(grpc_gateway STATIC src/grpc_gateway.cpp ${PROTO_SRCS})
+target_link_libraries(grpc_gateway PUBLIC
     Threads::Threads
     ${GRPC_LIBRARIES}
     ${PROTOBUF_LIBRARIES}
     grpc++_reflection
 )
+
+add_executable(engine src/main.cpp)
+target_link_libraries(engine grpc_gateway)
 
 # ---- benchmark binary ----
 add_executable(measure_allocations bench/measure_allocations.cpp)
@@ -72,7 +70,12 @@ add_executable(test_allocator tests/test_allocator.cpp)
 target_link_libraries(test_allocator
     GTest::GTest GTest::Main Threads::Threads)
 
+add_executable(test_grpc_gateway tests/test_grpc_gateway.cpp)
+target_link_libraries(test_grpc_gateway grpc_gateway GTest::GTest GTest::Main)
+
 enable_testing()
+add_test(NAME GrpcGatewayTests COMMAND test_grpc_gateway)
+set_tests_properties(GrpcGatewayTests PROPERTIES TIMEOUT 30)
 add_test(NAME OrderBookTests  COMMAND test_order_book)
 add_test(NAME SPSCTests       COMMAND test_spsc)
 add_test(NAME AllocatorTests  COMMAND test_allocator)
