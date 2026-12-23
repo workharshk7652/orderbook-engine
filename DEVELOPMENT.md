@@ -493,3 +493,17 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** Median throughput was 3.30 million events/s. Median run p99 was 26.06 ms from submission to match and 511 ns in matching service. Each run processed 101,000 events with 40,776 fills and zero measured rejections. All 140 Debug cases passed.
 
 **Limitations** Per-event latency starts after parsing and includes clock overhead. Results cover one synthetic workload and WSL2 host.
+
+## 8. Publish portfolio documentation
+
+**Objective** Give readers a quick start and a defensible account of the engine, its correctness evidence and measured performance.
+
+**Previous implementation** Reproduction commands and results were spread across the roadmap and development log.
+
+**Solution** Add a README, performance report and interview notes with three evidence-backed CV bullets. Link measurements to the existing workloads and commands.
+
+**Technical takeaway** Report service and submission-to-match latency with their timing boundaries, run counts and load. Claims about historical depth depend on feed coverage.
+
+**Results** A fresh Debug build passed all 140 cases. The matching, metrics and snapshot examples ran successfully, and documentation links resolved.
+
+**Limitations** Release performance values come from the recorded WSL2 runs. Gateway TSan reports remain unresolved.

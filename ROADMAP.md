@@ -2,7 +2,7 @@
 
 Personal portfolio project for HFT, quant developer and C++ systems interviews. Preserve working functionality and prioritize correctness, simplicity, measurable performance and interview relevance. Fix confirmed memory safety, race and matching bugs. Avoid production feature expansion, unnecessary abstractions, exhaustive edge cases and large refactors. Follow [AGENTS.md](AGENTS.md) and update [DEVELOPMENT.md](DEVELOPMENT.md) after each submodule.
 
-**Next up is Module 8, portfolio documentation.** Await the next command. Module 8 is pending. Keep checks practical, reuse completed results and report significant blockers after limited investigation.
+**The portfolio roadmap is complete.** The gateway TSan limitation remains documented in Module 5.4.
 
 ## 0. Reproducible baseline — complete
 
@@ -459,6 +459,8 @@ Same Ryzen 7 5800H host under WSL2, GCC 12.4 and -O2 as 7.1. Workers reported CP
 
 Latency was dominated by enqueue backpressure and queue residence. Back-to-back clock p50 was 50 ns in each run, which is material for the service measurements. All 140 Debug cases passed. The measurements describe this instrumented workload and host.
 
-## 8. Portfolio documentation
+## 8. Portfolio documentation — complete
 
-Deliver a README, concise performance report, three CV bullets backed by verified evidence and short interview revision notes. Cover architecture, ownership, concurrency, trade-offs and measurement limits. Describe the LOBSTER CSV reader accurately and qualify partial reconstruction and sanitizer findings.
+[README.md](README.md) covers the build, replay modes, architecture and project limits. [PERFORMANCE.md](PERFORMANCE.md) summarizes measured results and timing boundaries with links to the benchmark commands. [INTERVIEW.md](INTERVIEW.md) contains brief revision notes and three CV bullets tied to verified evidence.
+
+Verified documentation links and the matching, metrics and historical snapshot commands on a fresh Debug build. All 12 CTest targets passed (140 cases). The performance report uses the existing Release measurements.
