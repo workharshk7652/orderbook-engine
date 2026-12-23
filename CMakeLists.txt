@@ -6,7 +6,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(CMAKE_CXX_FLAGS_RELEASE "-O2")
 set(CMAKE_CXX_FLAGS_DEBUG "-g -O0")
-set(CMAKE_CXX_FLAGS_TSAN "-g -O1 -fsanitize=thread")
+# Keep sanitizer configurations separate from release measurements.
+set(SANITIZER_FLAGS "-g -O1 -fno-omit-frame-pointer")
+set(CMAKE_CXX_FLAGS_ASAN "${SANITIZER_FLAGS} -fsanitize=address")
+set(CMAKE_CXX_FLAGS_UBSAN "${SANITIZER_FLAGS} -fsanitize=undefined -fno-sanitize-recover=undefined")
+set(CMAKE_CXX_FLAGS_TSAN "${SANITIZER_FLAGS} -fsanitize=thread")
 
 include_directories(include)
 

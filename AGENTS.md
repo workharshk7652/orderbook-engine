@@ -1,6 +1,13 @@
 # Engineering instructions
 
-Read ROADMAP.md and the latest DEVELOPMENT.md entry before beginning any development task. Treat the live source and actual results as authoritative. Keep the roadmap current.
+This is a personal portfolio project for HFT, quant developer and C++ systems interviews. Prioritize core correctness, simplicity, measurable performance and explanations the owner can defend.
+
+## Scope
+
+- Preserve working functionality. Fix genuine memory safety issues, data races and matching bugs. Avoid production exchange features, speculative abstractions, exhaustive edge cases and large refactors.
+- Limit remaining work to essential measurement and instrumentation (6), focused parser, allocator, SPSC, cancellation and end-to-end benchmarks (7), then a README, performance report, three verified CV bullets and concise interview notes (8).
+- Use practical statistics and documented workloads. Keep ASan, UBSan and TSan validation basic and separate. If tooling is unavailable or blocked, record the limitation and continue independent work. Limit retries and report significant blockers promptly.
+- Read only the relevant instructions, roadmap section, latest development entry and files needed for the task. Check existing changes and reuse completed work after interruptions. Keep terminal output, explanations and summaries concise.
 
 ## Working style
 
@@ -13,12 +20,12 @@ Read ROADMAP.md and the latest DEVELOPMENT.md entry before beginning any develop
 
 “Proceed”, “Continue” or “Next module” authorizes one submodule. Never chain modules without explicit instructions.
 
-1. Read AGENTS.md and ROADMAP.md. Inspect Git status, branch, relevant source and tests. Identify the first incomplete submodule and briefly explain the problem, objective and approach.
-2. Implement only that scope and add focused tests. Run the relevant checks and full regression suite using the roadmap commands. Investigate failures and resolve those in scope.
+1. Inspect Git status and branch before editing. Identify the next roadmap item and briefly explain the approach.
+2. Implement only that scope. Add focused tests as needed and run relevant checks and regression tests. Investigate failures within the agreed scope.
 3. Review git diff and git diff --check. Update ROADMAP.md with decisions, commands, actual results, status and remaining issues. Require evidence for issue closure and every acceptance criterion before marking completion.
 4. After each completed submodule append a concise interview-ready entry to DEVELOPMENT.md. Cover the objective, previous implementation, solution and rationale, technical takeaway and trade-offs, a small example where useful, actual test and benchmark results when available, and limitations. Never invent historical measurements.
 5. Review the staged diff including both documents, run git diff --cached --check and create one focused commit. Push and verify as described below. If blocked, report the precise blocker, attempted commands, remaining work and uncommitted or unpushed changes.
-6. Report the objective, changed files, implementation, technical reasoning, complexity and trade-offs. Include commands, counts, outcomes, applicable sanitizer and benchmark findings, limitations, defensible CV or interview takeaways, commit hash and message, verified local and remote hashes, push status and the next objective. Stop and wait.
+6. Briefly report changes, measured results, limitations, commit and remote verification. Keep detailed reproduction commands in the roadmap. Stop and wait.
 
 ## Git workflow
 

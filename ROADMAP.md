@@ -1,8 +1,8 @@
 # C++ limit order book roadmap
 
-Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow. Append verified results and engineering decisions to [DEVELOPMENT.md](DEVELOPMENT.md) after each completed submodule.
+Personal portfolio project for HFT, quant developer and C++ systems interviews. Preserve working functionality and prioritize correctness, simplicity, measurable performance and interview relevance. Fix confirmed memory safety, race and matching bugs. Avoid production feature expansion, unnecessary abstractions, exhaustive edge cases and large refactors. Follow [AGENTS.md](AGENTS.md) and update [DEVELOPMENT.md](DEVELOPMENT.md) after each submodule.
 
-**Next up is 5.4, sanitizer validation.** Await the next command. All entries from 5.4 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is Module 6, essential measurement and instrumentation.** Await the next command. Modules 6–8 are pending. Keep checks practical, reuse completed results and report significant blockers after limited investigation.
 
 ## 0. Reproducible baseline — complete
 
@@ -319,43 +319,39 @@ cmake --build build-release --target test_order_book_stress -j$(nproc)
 
 The baseline Debug commands passed 12/12 targets and 138 cases. The direct production book run passed 44/44. All six stress cases passed in Debug and in each of five Release repetitions. No production changes, sanitizer run or performance measurements in this step.
 
-- **5.4** Run ASan, UBSan and TSan in appropriate separate builds. Record commands, test counts, seeds, findings and limitations. Clean runs cannot prove correctness.
+### 5.4. Basic sanitizer validation — complete with a gateway limitation
 
-## 6. Benchmark fundamentals and instrumentation
+Separate GCC 12.4 builds on Ubuntu 24.04 under WSL2 use -O1, debug symbols and frame pointers. Run from the repository root. The process-local setarch option worked around intermittent TSan startup mapping failures here. Leak detection required running outside sandbox tracing.
 
-Explain each major measurement concept before implementing it. Keep correctness checks separate and use optimized Release builds for measurements.
+```sh
+for mode in asan ubsan tsan; do
+    cmake -S . -B build-$mode -DCMAKE_BUILD_TYPE=$mode -DCMAKE_EXE_LINKER_FLAGS=-no-pie
+    cmake --build build-$mode -j5
+done
+ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 ctest --test-dir build-asan --output-on-failure
+UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 ctest --test-dir build-ubsan --output-on-failure
+TSAN_OPTIONS=halt_on_error=1 setarch x86_64 -R ctest --test-dir build-tsan -E GrpcGatewayTests --output-on-failure
+TSAN_OPTIONS=halt_on_error=0 setarch x86_64 -R ./build-tsan/test_grpc_gateway --gtest_filter=GrpcGateway.ConcurrentUnaryAndStreamingPreserveClientOrder
+```
 
-- Define timing boundaries for queue wait, service and end-to-end latency. Explain wall time versus CPU cycles, choose a clock and quantify instrumentation overhead.
-- Explain open-loop and closed-loop generation, coordinated omission, offered load, achieved throughput and saturation. Record arrivals and completions consistently.
-- Control warm-up, compiler optimization, dead-code elimination, affinity, cache locality, frequency scaling and scheduling. Document remaining variation.
-- Report sample count, mean, median, p90, p95, p99, p99.9 and maximum latency. Explain whether the sample supports each tail estimate.
+Debug, ASan with leak detection and UBSan each passed 12/12 targets (138 cases). Direct Debug book tests passed 44/44. ASan and UBSan produced identical results for the 400,391-row AAPL snapshot replay from 4.3. C++ executables were instrumented, including those launched by Python. Differential seeds were 1, 17, 42, 101, 2025, 65537, 123456789 and 3735928559. Simulation used seeds 44 and 45 for repeatability.
 
-## 7. Controlled experiments and profiling
+TSan passed all 11 non-gateway targets (126 cases). The separate concurrent RPC test passed its assertions but exited 66 with 101 warnings using system libraries, including epoll and protobuf ReadTag. With temporary TSan builds of gRPC 1.51.1, protobuf 3.21.12 and Abseil 20220623.1 selected via LD_LIBRARY_PATH, the gateway suite stopped on the first report in Abseil Waiter::Post versus LowLevelAlloc during thread setup. GCC also warned about unsupported atomic fences. No project race was confirmed. Gateway race safety remains unresolved. No suppressions or production changes. Rebuilding dependencies is outside routine validation.
 
-- **7.1** Compare parsers on identical rows with equivalent validation and output.
-- **7.2** Compare standard and slab allocation with equivalent workloads and object lifetimes.
-- **7.3** Compare bounded mutex and SPSC queues, then aligned and unaligned counters under matched conditions.
-- **7.4** Measure insertion, cancellation, matching, partial fills and sweeps. Isolate insertion order relative to matching and tree lookup versus stored iterators for cancellation.
-- **7.5** Vary offered rates, book sizes and workload mixes. Record achieved throughput, all three latency boundaries, occupancy, rejections, drops and fills. Distinguish events, orders, trades and executed units.
-- **7.6** Use Google Benchmark, latency histograms and Linux perf where available. Investigate cycles, cache misses, branch mispredictions, allocation costs and context switches. Report unavailable counters explicitly.
-- **7.7** Repeat independent or blocked runs. Randomize or interleave variants where appropriate. Analyze variation and confidence intervals in Python without assuming independent consecutive latencies. Plot results and record hardware, OS, compiler, flags, CPU configuration, commands, workloads and seeds. Disclose WSL virtualization limits and seek native Linux replication for low-latency claims.
-- **7.8 optional** Include Java only with equivalent functionality, workloads, timing boundaries and experimental conditions. Otherwise omit the comparison.
+## 6. Essential measurement and instrumentation
 
-## 8. Documentation and CV validation
+Explain timing boundaries, throughput and latency briefly. Use a monotonic clock, measure instrumentation overhead and count completed work. Separate warm-up from timed Release runs. State what each measurement includes and how load is generated.
 
-Deliver the validated engine, reproducible scripts, raw outputs, Python latency and throughput plots, methodology, hardware details, GitHub README and concise performance report. Prepare interview explanations of architecture, data structures, concurrency, ownership and measurement limits.
+## 7. Focused benchmarks
 
-Write three defensible, quantified CV bullets covering architecture and resource management, measured performance and optimization effects, and market data, stochastic modelling and validation.
+- **7.1 Parser** Measure rows per second on a documented input with validated output.
+- **7.2 Allocator** Compare standard and slab allocation under equivalent lifetimes.
+- **7.3 SPSC** Measure producer-to-consumer throughput and latency under a stated load.
+- **7.4 Cancellation** Measure successful cancellation cost at documented book sizes.
+- **7.5 End to end** Measure throughput and latency across the chosen engine path. Distinguish events, rejections and trades.
 
-### Claims awaiting evidence or correction
+Record hardware, OS, compiler flags, commands, workload, seeds and sample counts. Use a few repeat runs, median and p99 where supported. Report variation, timing boundaries and WSL limitations. Avoid unsupported speedup claims.
 
-Do not publish the legacy figures of 417K NASDAQ orders, about 400K trades/s, 87 ns/order, 10.5M parses/s or roughly 1,000× lower p99 than Java without reproducible supporting experiments. Verify dataset provenance and counting units. Drop the zero-copy FIX description. Qualify cancellation as expected amortized O(1). Establish allocation boundaries before any zero-allocation claim. Describe single-thread matching separately from lock-free communication. The former 21-test count is superseded by the baseline above.
+## 8. Portfolio documentation
 
-## Open issues
-
-Update this register with evidence as work progresses.
-
-| Current issue | Target |
-|---|---|
-| Resolve gRPC and protobuf transport TSan reports with instrumented dependencies | 5.4 |
-| Existing benchmark methodology unverified | 6–7 |
+Deliver a README, concise performance report, three CV bullets backed by verified evidence and short interview revision notes. Cover architecture, ownership, concurrency, trade-offs and measurement limits. Describe the LOBSTER CSV reader accurately and qualify partial reconstruction and sanitizer findings.

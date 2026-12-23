@@ -393,3 +393,19 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** All 138 Debug cases passed. Six stress cases passed five Release repetitions. Every two-slot cycle finished empty.
 
 **Limitations** These deterministic single-threaded tests measure correctness under load. They establish no throughput, latency or concurrency guarantees.
+
+## 5.4. Basic sanitizer validation
+
+**Objective** Check memory safety, undefined behavior and races in existing workloads.
+
+**Previous implementation** Only TSan had a dedicated configuration. Gateway reports from 3.5 remained unresolved.
+
+**Solution** Add separate ASan and UBSan builds and keep frame pointers in all three configurations. Stop UBSan at the first diagnostic.
+
+**Technical takeaway** A test can pass its assertions while TSan reports a race. Instrumentation coverage affects which synchronization the tool observes.
+
+**Example** The concurrent RPC test passed its assertions with system libraries but exited 66 under TSan.
+
+**Results** Debug, ASan with leak detection and UBSan each passed 138 cases. TSan passed 126 cases outside the gateway. ASan and UBSan agreed on all AAPL replay totals.
+
+**Limitations** Rebuilt transport libraries still produced an Abseil synchronization report. No project race was established. Gateway TSan validation remains incomplete.
