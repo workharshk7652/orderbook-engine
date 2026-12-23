@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow. Append verified results and engineering decisions to [DEVELOPMENT.md](DEVELOPMENT.md) after each completed submodule.
 
-**Next up is 4.2, historical reconstruction.** Await the next command. All entries from 4.2 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 4.3, historical snapshot validation.** Await the next command. All entries from 4.3 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -18,10 +18,10 @@ The engine, benchmark and three test executables built. All 3 CTest targets pass
 
 ### Architecture
 
-- src/main.cpp runs the matching thread and verifies Linux worker affinity at startup. Synthetic or historical input and the alternative gRPC path feed OrderEvent values through include/order_queue.hpp and include/spsc_queue.hpp, a ring with acquire/release publication and separate aligned counters.
+- src/main.cpp runs the matching thread and verifies Linux worker affinity at startup. Simulated CSV input and the alternative gRPC path feed OrderEvent values through include/order_queue.hpp and include/spsc_queue.hpp, a ring with acquire/release publication and separate aligned counters.
 - include/order.hpp defines a 64-byte aligned Order. include/order_book.hpp holds ordered bid and ask maps with intrusive doubly linked FIFO lists. A hash index maps active IDs to order pointers and price-level iterators. Matching has a single owner. Queue progress guarantees require separate verification.
 - include/slab_allocator.hpp provides an mmap-backed pool with an intrusive free list. src/grpc_gateway.cpp implements the RPCs in proto/order.proto.
-- include/lobster_parser.hpp reads LOBSTER message types 1–7. Only submissions and full deletions enter simulated matching. simulator/market_sim.py generates synthetic data and simulator/feed_engine.py feeds the engine.
+- include/lobster_parser.hpp reads LOBSTER message types 1–7. Only submissions and full deletions enter simulated matching. The separate --historical path updates include/historical_book.hpp directly in file order. simulator/market_sim.py generates synthetic data and simulator/feed_engine.py feeds the engine.
 - tests/ covers the book, ring and pool. bench/bench_engine.cpp registers BM_ParseOrder and BM_FullEngine. Their methodology remains unverified.
 
 ## 1. Matching correctness
@@ -238,7 +238,16 @@ getline owns the row buffer. Six string views borrow its characters during parsi
 
 Baseline Debug commands passed 6/6 targets and 90 cases (7 parser, 44 book, 12 queue, 12 allocator, 12 gateway, 3 affinity). `./build-debug/test_lobster_parser` passed 7/7. A temporary field comparison with Python Decimal and int matched all 400,391 local AAPL rows. `./build-debug/engine data/AAPL*.csv` processed 362,141 submissions and deletions and skipped 38,250 other messages (3,260 partial cancellations, 23,658 visible and 11,332 hidden executions). Trades are simulated. A seed-41 simulator run processed 6,994 submissions and 3,006 deletions, skipping only the header. No sanitizer or performance measurement.
 
-- **4.2** Separate historical reconstruction from simulated matching. Apply submissions, partial cancellations, deletions and recorded executions directly. Never regenerate historical trades through matching. Document missing initial state and depth limits.
+### 4.2. Historical reconstruction — complete
+
+Use `./build-debug/engine --historical messages.csv` for single-symbol reconstruction. A bare CSV path retains simulated matching. Missing historical files fail without synthetic fallback. HistoricalBook stores each observed order and aggregates volume by side and price. File order controls updates, including equal timestamps. Crossed prices never trigger matching. Partial cancellations and visible executions reduce the referenced ID. A full deletion removes the tracked remainder even on a quantity mismatch, reported separately. Side or price mismatches, duplicate IDs and excessive reductions leave state unchanged.
+
+Recorded visible execution totals include missing IDs. Hidden executions and crosses are counted separately without touching displayed volume. Halt state is unsupported. The book starts empty. Depth filtering can omit additions or removals, leaving unknown IDs, stale orders and crossed levels. No liquidity or queue position is inferred. The resulting levels are observations, not validated exchange depth.
+
+Baseline Debug commands passed 8/8 CTest targets and 99 cases. `./build-debug/test_historical_book` passed 7/7 and `python3 tests/test_historical_replay.py ./build-debug/engine -v` passed 2/2. All seven focused cases also passed with `g++ -std=c++20 -fsanitize=undefined -fno-sanitize-recover=undefined -Iinclude tests/test_historical_book.cpp -lgtest_main -lgtest -pthread -o /tmp/ubsan42 && /tmp/ubsan42`.
+
+`./build-debug/engine --historical data/AAPL*.csv` applied 380,678 updates including two deletion mismatches. There were 8,381 missing-ID events and 11,332 hidden executions, accounting for all 400,391 rows. The tape contained 23,658 visible executions for 1,845,964 shares. An independent temporary Python replay aggregated the 10,085 final orders and matched all 940 bid and 1,030 ask levels. No exchange snapshot comparison or benchmark yet.
+
 - **4.3** Compare reconstructable levels against corresponding LOBSTER snapshots. Explain discrepancies and count processed, skipped, rejected and unsupported events separately.
 - **4.4** Retain and validate geometric Brownian motion for mid-price, Ornstein–Uhlenbeck spreads and intraday arrival intensity. Distinguish fixed-count conditional sampling from unconditional Poisson arrivals. Track active orders for realistic cancellations. Reproduce configurable workload mixes with fixed seeds.
 
@@ -287,6 +296,6 @@ Update this register with evidence as work progresses.
 |---|---|
 | Resolve gRPC and protobuf transport TSan reports with instrumented dependencies | 5.4 |
 | Legacy trade-only APIs and is_filled() still lack lifecycle detail. Use process_event for outcomes | 5.2 |
-| Historical reconstruction and snapshot validation | 4.2–4.3 |
+| Validate observed depth against corresponding snapshots | 4.3 |
 | Differential and stress coverage incomplete | 5 |
 | Existing benchmark methodology unverified | 6–7 |

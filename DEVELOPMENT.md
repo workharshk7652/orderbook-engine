@@ -297,3 +297,19 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** All 90 cases passed. An independent Python check matched every field of 400,391 AAPL messages. All 10,000 generated commands reached the engine.
 
 **Limitations** Existing synthetic type-2 deletions require regeneration. Partial cancellations and recorded executions await historical reconstruction. No speedup measured.
+
+## 4.2. Reconstruct observed historical depth
+
+**Objective** Apply exchange messages in file order without generating trades.
+
+**Previous implementation** CSV simulation crossed incoming limits and skipped partial cancellations and recorded executions. It could produce a different sequence of fills.
+
+**Solution** The --historical path indexes observed orders by ID and aggregates volume in separate bid and ask maps. Reductions target the recorded ID. Full deletions clear its remainder and flag inconsistent quantities. Missing IDs are counted without inventing liquidity.
+
+**Technical takeaway** ID lookup averages O(1). Updating one of L price levels costs O(log L). Storage is O(N + L) for N observed active IDs. Recorded IDs determine which orders execute, so this path needs no FIFO traversal.
+
+**Example** A bid at 101 and an ask at 100 both remain until updated. An execution of four against the ask reduces only that ask.
+
+**Results** All 99 tests passed, including nine new cases. Seven focused UBSan tests passed. Independent aggregation matched all 1,970 final AAPL levels across 10,085 observed orders.
+
+**Limitations** Missing initial state and depth filtering can leave stale levels. The sample contained 8,381 missing-ID events. Snapshot accuracy remains unverified.

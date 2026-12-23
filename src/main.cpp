@@ -4,6 +4,7 @@
 #include "order_queue.hpp"
 #include "slab_allocator.hpp"
 #include "lobster_parser.hpp"
+#include "historical_book.hpp"
 #include "grpc_gateway.hpp" 
 
 #include <cerrno>
@@ -197,6 +198,60 @@ void signal_handler(int) {
 }
 
 
+static int replay_historical(const std::string& path) {
+    std::ifstream input(path);
+    if (!input) {
+        std::cerr << "Cannot open historical message file: " << path << '\n';
+        return 1;
+    }
+
+    HistoricalBook book;
+    uint64_t applied = 0, missing = 0, invalid = 0, malformed = 0, unsupported = 0;
+    uint64_t executions = 0, executed_shares = 0, hidden = 0, crosses = 0, mismatches = 0;
+    std::string line;
+    while (!shutdown_requested.load() && std::getline(input, line)) {
+        auto msg = LobsterParser::parse_row(line);
+        if (!msg) {
+            ++malformed;
+            continue;
+        }
+        // Tape totals include executions whose original submission is unavailable.
+        if (msg->type == LobsterType::VISIBLE_EXECUTION) {
+            ++executions;
+            executed_shares += msg->quantity;
+        }
+        switch (book.apply(*msg)) {
+            case ReplayResult::APPLIED: ++applied; break;
+            case ReplayResult::DELETED_WITH_MISMATCH:
+                ++mismatches;
+                ++applied;
+                break;
+            case ReplayResult::MISSING_ORDER: ++missing; break;
+            case ReplayResult::INVALID_UPDATE: ++invalid; break;
+            case ReplayResult::NON_DISPLAYED:
+                if (msg->type == LobsterType::HIDDEN_EXECUTION) ++hidden;
+                else ++crosses;
+                break;
+            case ReplayResult::UNSUPPORTED: ++unsupported; break;
+        }
+    }
+    if (input.bad() || (input.fail() && !input.eof())) {
+        std::cerr << "Error reading historical message file\n";
+        return 1;
+    }
+
+    std::cout << "Historical reconstruction (observed orders only)\n"
+              << "applied=" << applied << " missing=" << missing << " invalid=" << invalid
+              << " malformed=" << malformed << " unsupported=" << unsupported << '\n'
+              << "deletion_mismatches=" << mismatches << " visible_executions=" << executions
+              << " visible_shares=" << executed_shares << " hidden_executions=" << hidden
+              << " crosses=" << crosses << '\n'
+              << "orders=" << book.order_count() << " bid_levels=" << book.bids().size()
+              << " ask_levels=" << book.asks().size() << '\n';
+    if (shutdown_requested.load()) std::cout << "Replay interrupted\n";
+    return 0;
+}
+
 int main(int argc, char* argv[]) {
 
     std::signal(SIGINT, signal_handler);
@@ -208,6 +263,13 @@ int main(int argc, char* argv[]) {
 
     for (int i = 1; i < argc; i++) {
         std::string arg(argv[i]);
+        if (arg == "--historical") {
+            if (argc != 3 || i != 1 || std::string_view(argv[2]).starts_with("--")) {
+                std::cerr << "Usage: engine --historical messages.csv\n";
+                return 1;
+            }
+            return replay_historical(argv[2]);
+        }
         if (arg == "--grpc") {
             grpc_mode = true;
         } else {
@@ -245,7 +307,7 @@ int main(int argc, char* argv[]) {
         // ---- file replay mode (M4/M5 — unchanged) ----
         g_data_path = data_path;
 
-        std::cout << "Order book engine — M4 (LOBSTER CSV)\n";
+        std::cout << "Simulated matching (LOBSTER CSV)\n";
         std::cout << "sizeof(Order)  = " << sizeof(Order) << " bytes\n";
         std::cout << "Data file:     " << g_data_path << "\n\n";
 

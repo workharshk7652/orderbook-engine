@@ -81,7 +81,11 @@ target_link_libraries(test_grpc_gateway grpc_gateway GTest::GTest GTest::Main)
 add_executable(test_lobster_parser tests/test_lobster_parser.cpp)
 target_link_libraries(test_lobster_parser GTest::GTest GTest::Main Threads::Threads)
 
+add_executable(test_historical_book tests/test_historical_book.cpp)
+target_link_libraries(test_historical_book GTest::GTest GTest::Main Threads::Threads)
+
 enable_testing()
+add_test(NAME HistoricalBookTests COMMAND test_historical_book)
 add_test(NAME LobsterParserTests COMMAND test_lobster_parser)
 add_test(NAME GrpcGatewayTests COMMAND test_grpc_gateway)
 set_tests_properties(GrpcGatewayTests PROPERTIES TIMEOUT 30)
@@ -92,6 +96,8 @@ add_test(NAME AllocatorTests  COMMAND test_allocator)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
+        add_test(NAME HistoricalReplayTests
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_historical_replay.py $<TARGET_FILE:engine>)
         add_test(NAME WorkerAffinityTests
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_affinity.py $<TARGET_FILE:engine>)
     endif()
