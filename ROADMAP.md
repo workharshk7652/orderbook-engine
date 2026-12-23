@@ -1,0 +1,123 @@
+# C++ limit order book roadmap
+
+Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow.
+
+**Next up is 1.4A.** Await “Proceed with Module 1.4A”. Module 1 is in progress. All entries from 1.4A onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+
+## 0. Reproducible baseline — complete
+
+Verified before the documentation commit on a clean correctness-and-performance branch at 9d48271. Linux under WSL2, CMake Debug, /usr/bin/c++, C++20. GoogleTest, Google Benchmark, gRPC and Python are part of the project.
+
+```sh
+cmake --build build-debug -j$(nproc)
+ctest --test-dir build-debug --output-on-failure
+./build-debug/test_order_book
+```
+
+The engine, benchmark and three test executables built. All 3 CTest targets passed with 30 GoogleTest cases (17 OrderBook, 6 SPSC, 7 SlabAllocator). The direct order book run passed the same 17 cases. Check test_spsc and test_allocator in build-debug or the CTest log for exact counts. Keep Debug, optimized Release and sanitizer builds separate. This baseline establishes no performance or sanitizer results.
+
+### Architecture
+
+- src/main.cpp runs the matching thread and requests CPU affinity. Synthetic or historical input and the alternative gRPC path feed order pointers through include/spsc_queue.hpp, a ring with acquire/release publication and separate aligned counters.
+- include/order.hpp defines a 64-byte aligned Order. include/order_book.hpp holds ordered bid and ask maps with intrusive doubly linked FIFO lists. A hash index maps active IDs to order pointers and price-level iterators. Matching has a single owner. Queue progress guarantees require separate verification.
+- include/slab_allocator.hpp provides an mmap-backed pool with an intrusive free list. src/grpc_gateway.cpp implements the RPCs in proto/order.proto.
+- include/fix_parser.hpp contains LobsterParser for LOBSTER CSV. It currently admits event types 1–3 and provides no FIX protocol support. simulator/market_sim.py generates synthetic data and simulator/feed_engine.py feeds the engine.
+- tests/ covers the book, ring and pool. bench/bench_engine.cpp registers BM_ParseOrder and BM_FullEngine. Their methodology remains unverified.
+
+## 1. Matching correctness
+
+- **1.1 complete (5ec9c09).** Validate new orders before mutation and reject duplicate active IDs. Tests cover duplicates, zero quantity and invalid price.
+- **1.2 complete (0d63a68).** Match directly at resting prices in price-time order. Only residual limit quantity enters the book, avoiding insertion and removal for fully executable orders. Tests cover both sweep directions, timestamps and residual handling.
+- **1.3 complete (9d48271).** Retain stable map iterators in the ID index while preserving Order layout. Hash lookup, FIFO unlink and iterator erasure give expected amortized O(1) cancellation. Tests cover head, middle and tail removal, level recreation and growth by 4,096 orders.
+
+### 1.4A. Market orders and aggregate overflow
+
+Accept valid market orders using the existing match loop. Bypass the limit-price restriction for markets while preserving best price, FIFO and resting execution prices. Expire any remainder without resting or indexing it. Retain unfilled quantity for reporting. Widen PriceLevel::total_qty from uint32_t to uint64_t. Test buys and sells, multiple levels, insufficient liquidity, empty books, absence of resting market orders and aggregate totals beyond UINT32_MAX. Leave allocator and gateway design unchanged.
+
+### 1.4B. Partial cancellation
+
+Reduce remaining and aggregate quantities together without changing FIFO position. Remove fully cancelled orders and empty levels. Define and test unknown IDs, zero and excessive reductions, partial and full removal. Preserve expected amortized O(1) cancellation.
+
+### 1.4C. Amendments
+
+Document the simplified exchange policy. Quantity reductions retain priority, increases lose priority and repricing loses priority and may execute immediately. Test each path against FIFO, price maps and ID index, including residuals.
+
+### 1.5. Invariants
+
+Check after each valid matching event that the book is uncrossed, each active order occurs once in its FIFO and index, links and endpoints agree and level totals equal summed remainders. Verify positive trades in price-time order and removal of filled or cancelled orders. Test invalid events for unchanged state, including null input, invalid side, negative price and inconsistent quantity. Exercise cancellation through add_order. Enforce single-symbol isolation at a documented boundary and verify best-ask display with more than five levels.
+
+## 2. Memory management
+
+- **2.1** Trace every allocation and owner through exhaustion and teardown. Audit alignment, placement new, object lifetime and free-list representation.
+- **2.2** Separate incoming events from internal resting objects. Evaluate compact value events for thread handoff and document ownership.
+- **2.3** Give the engine thread exclusive responsibility for allocating and freeing resting orders. Verify the producer needs no shared pool synchronization.
+- **2.4** Recycle filled and cancelled slots once all references are gone. Test rejection, market expiry, exhaustion, sustained reuse and shutdown for leaks and stale references.
+- **2.5** Account for allocations in maps, the hash index, trade vectors and other containers. Measure a defined operation boundary before optimizing or claiming allocation freedom.
+
+## 3. Concurrency and networking
+
+- **3.1** Explain acquire/release happens-before relationships and producer/consumer ownership. Test usable capacity and wraparound. Verify target atomic lock-free guarantees.
+- **3.2** Review alignment, false sharing and spin waits. Check affinity return values and actual CPU placement.
+- **3.3** Choose the simplest safe sequencing path for concurrent gRPC calls. Enforce queue ownership and define bounded backpressure. Test concurrent producers and saturation.
+- **3.4** Return actual engine outcomes for accepted, rejected, resting, partially filled, fully filled, cancelled and expired orders. Test RPC results through processing beyond enqueue.
+- **3.5** Drain queues, stop threads and release shared resources in order. Verify exact concurrent sequences and shutdown under load, and run TSan.
+
+## 4. Historical data and simulation
+
+- **4.1** Rename the LOBSTER reader and test event mapping, precise timestamps, integer price scaling and malformed rows. Document parsing and copying boundaries.
+- **4.2** Separate historical reconstruction from simulated matching. Apply submissions, partial cancellations, deletions and recorded executions directly. Never regenerate historical trades through matching. Document missing initial state and depth limits.
+- **4.3** Compare reconstructable levels against corresponding LOBSTER snapshots. Explain discrepancies and count processed, skipped, rejected and unsupported events separately.
+- **4.4** Retain and validate geometric Brownian motion for mid-price, Ornstein–Uhlenbeck spreads and intraday arrival intensity. Distinguish fixed-count conditional sampling from unconditional Poisson arrivals. Track active orders for realistic cancellations. Reproduce configurable workload mixes with fixed seeds.
+
+## 5. Correctness validation
+
+- **5.1** Build an independent, simple reference matcher using the documented policies.
+- **5.2** Compare trades, remaining orders, levels and quantities after seeded randomized events. Preserve reproducible failing sequences.
+- **5.3** Stress cancellation, amendments, duplicates, extreme quantities, empty books, partial fills, exhaustion and sustained reuse.
+- **5.4** Run ASan, UBSan and TSan in appropriate separate builds. Record commands, test counts, seeds, findings and limitations. Clean runs cannot prove correctness.
+
+## 6. Benchmark fundamentals and instrumentation
+
+Explain each major measurement concept before implementing it. Keep correctness checks separate and use optimized Release builds for measurements.
+
+- Define timing boundaries for queue wait, service and end-to-end latency. Explain wall time versus CPU cycles, choose a clock and quantify instrumentation overhead.
+- Explain open-loop and closed-loop generation, coordinated omission, offered load, achieved throughput and saturation. Record arrivals and completions consistently.
+- Control warm-up, compiler optimization, dead-code elimination, affinity, cache locality, frequency scaling and scheduling. Document remaining variation.
+- Report sample count, mean, median, p90, p95, p99, p99.9 and maximum latency. Explain whether the sample supports each tail estimate.
+
+## 7. Controlled experiments and profiling
+
+- **7.1** Compare parsers on identical rows with equivalent validation and output.
+- **7.2** Compare standard and slab allocation with equivalent workloads and object lifetimes.
+- **7.3** Compare bounded mutex and SPSC queues, then aligned and unaligned counters under matched conditions.
+- **7.4** Measure insertion, cancellation, matching, partial fills and sweeps. Isolate insertion order relative to matching and tree lookup versus stored iterators for cancellation.
+- **7.5** Vary offered rates, book sizes and workload mixes. Record achieved throughput, all three latency boundaries, occupancy, rejections, drops and fills. Distinguish events, orders, trades and executed units.
+- **7.6** Use Google Benchmark, latency histograms and Linux perf where available. Investigate cycles, cache misses, branch mispredictions, allocation costs and context switches. Report unavailable counters explicitly.
+- **7.7** Repeat independent or blocked runs. Randomize or interleave variants where appropriate. Analyze variation and confidence intervals in Python without assuming independent consecutive latencies. Plot results and record hardware, OS, compiler, flags, CPU configuration, commands, workloads and seeds. Disclose WSL virtualization limits and seek native Linux replication for low-latency claims.
+- **7.8 optional** Include Java only with equivalent functionality, workloads, timing boundaries and experimental conditions. Otherwise omit the comparison.
+
+## 8. Documentation and CV validation
+
+Deliver the validated engine, reproducible scripts, raw outputs, Python latency and throughput plots, methodology, hardware details, GitHub README and concise performance report. Prepare interview explanations of architecture, data structures, concurrency, ownership and measurement limits.
+
+Write three defensible, quantified CV bullets covering architecture and resource management, measured performance and optimization effects, and market data, stochastic modelling and validation.
+
+### Claims awaiting evidence or correction
+
+Do not publish the legacy figures of 417K NASDAQ orders, about 400K trades/s, 87 ns/order, 10.5M parses/s or roughly 1,000× lower p99 than Java without reproducible supporting experiments. Verify dataset provenance and counting units. Drop the zero-copy FIX description. Qualify cancellation as expected amortized O(1). Establish allocation boundaries before any zero-allocation claim. Describe single-thread matching separately from lock-free communication. The former 21-test count is superseded by the baseline above.
+
+## Open issues
+
+Update this register with evidence as work progresses.
+
+| Current issue | Target |
+|---|---|
+| Market orders rejected and 32-bit aggregate quantity can wrap | 1.4A |
+| Partial cancellation and amendments absent | 1.4B–C |
+| Symbol isolation missing and deeper displays show highest asks | 1.5 |
+| Processed pool slots lack safe reclamation | 2.1–2.4 |
+| Concurrent RPC handlers can violate single-producer ownership | 3.3 |
+| Empty trade vector conflates rejection and acceptance without fills | 3.4 |
+| Misleading parser name and incomplete historical event semantics | 4.1–4.3 |
+| Validation and stress coverage incomplete | 1.5, 5 |
+| Existing benchmark methodology unverified | 6–7 |
