@@ -36,13 +36,13 @@ For recorded data, pass actual message and corresponding snapshot paths. The val
 
 The LOBSTER reader parses CSV timestamps to integer nanoseconds and prices in units of 1/10,000. Historical reconstruction applies recorded updates directly. Missing initial orders and off-depth updates can leave reconstructed depth incomplete or stale. Simulated replay instead matches incoming commands and generates synthetic fills.
 
-The local development gateway starts with `./build-debug/engine --grpc` and listens without TLS on port 50051. The request and response schema is in [proto/order.proto](proto/order.proto).
+The local development gateway starts with `./build-debug/engine --grpc` and binds to `0.0.0.0:50051` without TLS. The request and response schema is in [proto/order.proto](proto/order.proto).
 
 ## Architecture
 
 - A single matching thread owns the book. Ordered price maps select the best level, intrusive FIFO lists preserve arrival order within each price, and an ID hash index locates resting orders for cancellation.
-- A fixed slab retains resting orders at stable addresses and reuses slots after fills or cancellations. Map and hash nodes have their own allocation costs.
-- A bounded SPSC ring transfers events by value. The gRPC gateway serializes publication by multiple handlers before the ring, and each admitted request carries its own completion.
+- A slab holds up to 500,000 resting orders at stable addresses and reuses slots after fills or cancellations. An `Order` occupies 64 bytes on the measured build. Price-map nodes, hash nodes and buckets, and growing trade buffers still allocate.
+- A 65,536-slot SPSC ring transfers 40-byte order events by value in 56-byte queue entries on the measured build. The gRPC gateway serializes publication by multiple handlers before the ring, and each admitted request carries its own completion.
 - Replay uses backpressure while the gRPC gateway can reject admission when the queue is full.
 
 ## Evidence
@@ -51,4 +51,4 @@ The Debug suite passed **140 cases**, including eight differential seeds coverin
 
 A seeded Release replay reached a median of **3.30 million completed events/s** over five runs on a Ryzen 7 5800H under WSL2. The median run p99 was **511 ns** for matching service and **26.06 ms** from submission to match under unpaced load. The timings include instrumentation overhead.
 
-See the [performance report](PERFORMANCE.md) for measurements and boundaries, [interview notes](INTERVIEW.md) for revision and CV bullets, and the [roadmap](ROADMAP.md) and [development log](DEVELOPMENT.md) for implementation and validation history.
+See the [performance report](PERFORMANCE.md) for measurements, validation evidence and reproduction commands.

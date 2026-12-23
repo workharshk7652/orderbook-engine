@@ -14,3 +14,9 @@ CMakeFiles/
 Makefile
 cmake_install.cmake
 build-*/
+
+# Local development and interview notes
+/AGENTS.md
+/ROADMAP.md
+/DEVELOPMENT.md
+/INTERVIEW.md
