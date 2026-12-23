@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow. Append verified results and engineering decisions to [DEVELOPMENT.md](DEVELOPMENT.md) after each completed submodule.
 
-**Next up is 2.1, allocation and object lifetime audit.** Await the next command. Module 1 is complete. All entries from 2.1 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 2.2, separating events from resting orders.** Await the next command. Module 2 is in progress. All entries from 2.2 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -60,7 +60,39 @@ The baseline commands passed with 3/3 CTest targets and 49/49 cases (36 OrderBoo
 
 ## 2. Memory management
 
-- **2.1** Trace every allocation and owner through exhaustion and teardown. Audit alignment, placement new, object lifetime and free-list representation.
+### 2.1. Allocation and lifetime audit — complete
+
+Audited the C++ engine and benchmarks at 714a135. The findings below describe existing behavior. Production code is unchanged.
+
+| Storage or path | Owner and lifetime |
+|---|---|
+| Pool in src/main.cpp | main heap-allocates the allocator. Its anonymous private mmap requests 500,000 × 64 = 32,000,000 bytes of slot storage, despite the million-slot comment. Linux uses MAP_POPULATE. Mapping failure throws. Deleting the pool unmaps the whole region. |
+| Synthetic and CSV producers | allocate pops a slot. Placement new constructs Order{} there. Failed parses immediately return the slot. Valid inputs enter the ring. Synthetic generation breaks silently on exhaustion, CSV logs and stops. File streams and strings own their buffers. The parser borrows a string_view and copies timestamp text into a local array. |
+| Unary and streaming RPCs | Both construct in shared slots after symbol validation. Unary exhaustion returns RESOURCE_EXHAUSTED. Streaming breaks and returns OK. Server, symbol string, protobuf messages and RPC buffers have separate lifetimes. Concurrent handlers can race on the plain free list and counters as well as the SPSC queue. |
+| include/spsc_queue.hpp | A global inline array holds 65,536 pointers. Popping releases a ring position only. A producer waiting for space still holds its allocated slot. |
+| include/order_book.hpp | The engine thread owns the book. Ordered maps own price levels. The hash table owns entries and buckets. FIFO links and index pointers borrow stable Order addresses. Node creation, rehash and trade vector growth can allocate. Trade values copy IDs, quantities, price and timestamp. The engine discards each result after counting. |
+| bench/bench_engine.cpp | The global vector owns input strings. BM_ParseOrder uses a live stack Order. BM_FullEngine maps 100,000 slots per iteration and writes through allocate() without explicitly constructing Order. Only failed parses return slots. The local book dies before the pool unmaps. |
+| Teardown | Normal replay joins both workers before pool deletion. Early shutdown can leave a producer spinning on a full queue after the consumer exits. In RPC mode the detached server may still access the pool after deletion. Thread and runtime storage is separate from the slab. |
+
+**Slot representation.** Free slots store a next pointer in the same bytes used by an Order. Setup links N slots in O(N). Pop and push are O(1) under exclusive access. A cast alone does not start an object lifetime. Explicitly construct FreeNode on initialization and return, and construct Order before parser writes. Trivial destruction permits skipping destructor work but does not establish the next object's lifetime. make uses placement new and destroy calls the destructor before returning storage. A throwing constructor would strand the popped slot.
+
+**Alignment and bounds.** The observed page size was 4,096 bytes and Order has 64-byte size and alignment. Each stride preserves alignment for Order and FreeNode here. The generic size check alone cannot ensure pointer-aligned strides or support arbitrary over-alignment. N × sizeof(T) lacks an overflow guard. Double returns and foreign pointers are unchecked.
+
+**Reclamation gap.** No successfully queued slot returns to the free list. This includes rejected inputs, expired markets, cancel commands, their removed targets and both sides of completed fills. Partial fills and reductions can leave a live order linked. Repricing temporarily unlinks and resubmits the same object. Unconditional release after add_order would overwrite a live order's ID with free-list metadata. Returning only the incoming pointer would also miss completed resting counterparties. Adding consumer-side returns to this producer-owned free list would introduce unsynchronized mutation.
+
+**Reproduction.** Run the baseline Debug commands and `./build-debug/test_allocator`. All 3 targets passed, 50/50 cases (36 book, 6 SPSC, 8 allocator). The new one-slot test exercises make, exhaustion, destroy and reconstruction. The existing MakeConstructsObject test manually uses placement new.
+
+```sh
+python3 - <<'PYTHON' | timeout 30 ./build-debug/engine /dev/stdin
+for i in range(1, 500003):
+    print(f'34200.1,1,{i},100,1750000,{1 if i%2 else -1}')
+PYTHON
+```
+
+Observed 500,000 sent and processed, zero skipped, 250,000 trades and pool exhaustion. The equal-size alternating pairs leave no resting orders after each pair. This is an exhaustion reproduction, with no timing claim. No sanitizer or allocation profiler ran.
+
+### Remaining memory work
+
 - **2.2** Separate incoming events from internal resting objects. Evaluate compact value events for thread handoff and document ownership.
 - **2.3** Give the engine thread exclusive responsibility for allocating and freeing resting orders. Verify the producer needs no shared pool synchronization.
 - **2.4** Recycle filled and cancelled slots once all references are gone. Test rejection, market expiry, exhaustion, sustained reuse and shutdown for leaks and stale references.
@@ -124,7 +156,9 @@ Update this register with evidence as work progresses.
 
 | Current issue | Target |
 |---|---|
-| Processed pool slots lack safe reclamation | 2.1–2.4 |
+| Processed slots lack safe reclamation, reproduced at 500,000 events | 2.2–2.4 |
+| Free-node and benchmark object lifetimes, alignment and return validation need hardening | 2.3–2.4 |
+| RPC allocator races, ambiguous stream exhaustion and unsafe shutdown | 2.3, 3.3–3.5 |
 | Concurrent RPC handlers can violate single-producer ownership | 3.3 |
 | Empty trade vector conflates rejection and acceptance without fills. is_filled() cannot distinguish exact reductions from executions | 3.4 |
 | Misleading parser name and incomplete historical event semantics | 4.1–4.3 |

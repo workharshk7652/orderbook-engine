@@ -117,3 +117,23 @@ TEST(SlabAllocator, PointerAlignment) {
         EXPECT_EQ(reinterpret_cast<uintptr_t>(o) % alignof(Order), 0u);
     }
 }
+
+TEST(SlabAllocator, MakeAndDestroyReuseSlot) {
+    SlabAllocator<Order, 1> pool;
+    Order* first = pool.make();
+    ASSERT_NE(first, nullptr);
+    first->price = 500;
+    EXPECT_EQ(pool.make(), nullptr);
+    EXPECT_EQ(pool.allocated(), 1u);
+
+    pool.destroy(first);
+    EXPECT_TRUE(pool.empty());
+    Order* second = pool.make();
+    ASSERT_NE(second, nullptr);
+    EXPECT_EQ(second, first);
+    EXPECT_EQ(second->price, 0);
+    EXPECT_EQ(second->prev, nullptr);
+    EXPECT_EQ(second->next, nullptr);
+    pool.destroy(second);
+    EXPECT_EQ(pool.available(), 1u);
+}

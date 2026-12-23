@@ -121,3 +121,19 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** Five focused tests and all 49 cases passed (36 book, 6 queue, 7 allocator). A temporary in-process RPC test verified symbol rejection on both methods.
 
 **Limitations** The checker requires live pointers and iterators. Gateway binding precedes validation and accepts an empty first symbol. Concurrent RPC producers still require sequencing.
+
+## 2.1. Allocation and object lifetime audit
+
+**Objective** Identify who owns each order and when its slot is safe to reuse.
+
+**Previous implementation** Producers allocate one slot per input. Only failed CSV parses return storage. Popping the ring and removing a filled order from the book leave the slab count unchanged.
+
+**Solution** Traced ownership through ingestion, matching, benchmarks and teardown in the [audit](ROADMAP.md#21-allocation-and-lifetime-audit--complete). Added a one-slot test for make, exhaustion, destroy and reconstruction. Production behavior is unchanged.
+
+**Technical takeaway** A slot alternates between a free-list link and a live order. Placement new starts the order lifetime. Recycling while a FIFO still references it can overwrite its ID. Constant-time reuse requires exclusive free-list access and a known last reference.
+
+**Example** Two equal crossing orders consume two slots and leave an empty book. Releasing only the incoming order misses the resting counterparty.
+
+**Results** The Debug engine exhausted 500,000 slots after 250,000 trades from 500,002 offered submissions. All 50 tests passed, including 8 allocator cases.
+
+**Limitations** Reclamation, free-node construction, benchmark construction, concurrent access and shutdown remain open. No sanitizer or performance measurements were taken.
