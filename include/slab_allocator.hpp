@@ -3,7 +3,12 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <cassert>
+#include <algorithm>
+#include <limits>
+#include <memory>
+#include <new>
+#include <type_traits>
+#include <utility>
 #include <stdexcept>
 #include <sys/mman.h>
 
@@ -11,7 +16,7 @@ template<typename T, size_t N>
 class SlabAllocator {
 
     static_assert(
-        __has_trivial_destructor(T) || std::is_trivially_destructible_v<T>,
+        std::is_trivially_destructible_v<T>,
         "SlabAllocator requires trivially destructible T"
     );
 
@@ -20,24 +25,28 @@ class SlabAllocator {
     };
 
     static_assert(sizeof(T) >= sizeof(FreeNode),
-        "T must be as large as a pointer (8 bytes)");
+        "T must be at least as large as a free-list node");
 
-    void*   mem_        = nullptr;
-    size_t  mem_size_   = 0;
+    // Every slot alternates between a free-list node and a live T.
+    struct alignas(std::max(alignof(T), alignof(FreeNode))) Slot {
+        std::byte storage[sizeof(T)];
+    };
 
+    static constexpr size_t padding = alignof(Slot) - 1;
+    static_assert(N > 0 && N <= (std::numeric_limits<size_t>::max() - padding) / sizeof(Slot));
+    static constexpr size_t mapping_size = N * sizeof(Slot) + padding;
+
+    void* mem_ = nullptr;
     FreeNode* free_head_ = nullptr;
 
     size_t  allocated_   = 0;
-    size_t  capacity_    = N;
 
 public:
 
     SlabAllocator() {
-        mem_size_ = N * sizeof(T);
-
         mem_ = mmap(
             nullptr,
-            mem_size_,
+            mapping_size,
             PROT_READ | PROT_WRITE,
             MAP_PRIVATE | MAP_ANONYMOUS
 
@@ -52,12 +61,17 @@ public:
             throw std::runtime_error("SlabAllocator: mmap failed");
         }
 
-        build_free_list();
+        void* start = mem_;
+        size_t space = mapping_size;
+        std::align(alignof(Slot), N * sizeof(Slot), start, space);
+        Slot* slots = ::new (start) Slot[N];
+        for (size_t i = N; i-- > 0;)
+            free_head_ = ::new (slots[i].storage) FreeNode{free_head_};
     }
 
     ~SlabAllocator() {
         if(mem_ != nullptr && mem_ != MAP_FAILED) {
-            munmap(mem_, mem_size_);
+            munmap(mem_, mapping_size);
         }
     }
 
@@ -70,7 +84,7 @@ public:
         }
 
         FreeNode* node = free_head_;
-        free_head_ = free_head_ -> next;
+        free_head_ = node->next;
         allocated_++;
 
         return reinterpret_cast<T*>(node);
@@ -79,9 +93,7 @@ public:
     void deallocate(T* ptr) {
         if(ptr == nullptr) return;
 
-        FreeNode* node = reinterpret_cast<FreeNode*>(ptr);
-        node->next = free_head_;
-        free_head_ = node;
+        free_head_ = ::new (static_cast<void*>(ptr)) FreeNode{free_head_};
         allocated_--;
     }
 
@@ -90,8 +102,12 @@ public:
         T* ptr = allocate();
         if(ptr == nullptr) return nullptr;
 
-        new (ptr) T(std::forward<Args>(args)...);
-        return ptr;
+        try {
+            return ::new (static_cast<void*>(ptr)) T(std::forward<Args>(args)...);
+        } catch (...) {
+            deallocate(ptr);
+            throw;
+        }
     }
 
     void destroy(T* ptr) {
@@ -101,23 +117,8 @@ public:
     }
 
     size_t allocated()  const { return allocated_; }
-    size_t available()  const { return capacity_ - allocated_; }
-    size_t capacity()   const { return capacity_; }
+    size_t available()  const { return N - allocated_; }
+    size_t capacity()   const { return N; }
     bool   full()       const { return free_head_ == nullptr; }
     bool   empty()      const { return allocated_ == 0; }
-
-private:
-
-    void build_free_list() {
-        char* base = static_cast<char*>(mem_);
-        free_head_ = nullptr;
-
-        for(size_t i=N; i-- > 0;) {
-            FreeNode* node = reinterpret_cast<FreeNode*>(
-                base + i * sizeof(T)
-            );
-            node->next = free_head_;
-            free_head_ = node;
-        }
-    }
 };

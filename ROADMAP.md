@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow. Append verified results and engineering decisions to [DEVELOPMENT.md](DEVELOPMENT.md) after each completed submodule.
 
-**Next up is 2.3, engine-owned slab allocator.** Await the next command. Module 2 is in progress. All entries from 2.3 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 2.4, safe memory reclamation.** Await the next command. Module 2 is in progress. All entries from 2.4 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -99,9 +99,23 @@ The event measured 40 bytes here, versus an 8-byte pointer and a 64-byte Order. 
 
 All baseline commands passed, 3/3 CTest targets and 52/52 cases (36 book, 8 SPSC, 8 allocator). `./build-debug/test_spsc --gtest_filter='SPSC.Order*'` passed 2/2. Synthetic replay processed 100,000 events with 50,000 trades. A CSV smoke test processed four events including cancellation, skipped one header and produced one trade. The 2.1 exhaustion replay again stopped at 500,000 limits and 250,000 trades. A temporary in-process gRPC test checked unary limit and streaming market delivery and symbol rejection. No sanitizer or benchmark measurements.
 
+### 2.3. Engine-owned slab allocator — complete
+
+engine_fn constructs a local pool before the book. Reverse destruction order keeps all borrowed addresses valid until the book is gone. No production producer or gateway holds a pool reference. Free-list access needs no shared lock. OrderQueue still owns its separate admission count. Replay timing now includes pool initialization and teardown, so earlier console throughput is not directly comparable.
+
+Aligned byte slots provide storage for both T and FreeNode. The mapping reserves up to one alignment unit minus one byte for base adjustment. Compile-time checks reject zero capacity and size overflow. Placement new starts each free-node lifetime on setup and return. If T construction throws, make restores the slot and rethrows. Raw allocate still requires callers to construct T before using it.
+
+All three new tests failed on the prior allocator in the observed run and passed after the change. The baseline commands passed 3/3 CTest targets and 55/55 cases (36 book, 8 SPSC, 11 allocator). Focused command: `./build-debug/test_allocator --gtest_filter='*ConstructorFailure*:*OddSized*:*OverAligned*'`. Separate allocator-only builds used the following command with SAN set to address and undefined in turn.
+
+```sh
+g++ -std=c++20 -g -O1 -fsanitize="$SAN" -fno-sanitize-recover=all -fno-omit-frame-pointer -no-pie -Iinclude tests/test_allocator.cpp -lgtest_main -lgtest -pthread -o "/tmp/test_allocator-$SAN"
+"/tmp/test_allocator-$SAN"
+```
+
+Both passed 11/11 with no findings. LeakSanitizer required a rerun outside sandbox tracing. A temporary linker trace using --wrap=mmap and --wrap=munmap showed the same worker mapping and successfully unmapping 32,000,063 bytes during synthetic replay (100,000 orders, 50,000 trades). The 2.1 replay still exhausted admission after 500,000 limits and 250,000 trades. No TSan or benchmark run.
+
 ### Remaining memory work
 
-- **2.3** Give the engine thread exclusive responsibility for allocating and freeing resting orders. Verify the producer needs no shared pool synchronization.
 - **2.4** Recycle filled and cancelled slots once all references are gone. Test rejection, market expiry, exhaustion, sustained reuse and shutdown for leaks and stale references.
 - **2.5** Account for allocations in maps, the hash index, trade vectors and other containers. Measure a defined operation boundary before optimizing or claiming allocation freedom.
 
@@ -163,8 +177,8 @@ Update this register with evidence as work progresses.
 
 | Current issue | Target |
 |---|---|
-| Limit admissions still exhaust after 500,000 submissions, no slot recycling | 2.3–2.4 |
-| Free-node lifetimes, alignment and return validation need hardening | 2.3–2.4 |
+| Limit admissions still exhaust after 500,000 submissions, no slot recycling | 2.4 |
+| Foreign and duplicate slot returns remain unchecked | 2.4 |
 | Ambiguous stream exhaustion and unsafe shutdown | 3.3–3.5 |
 | Serialized RPC submission needs concurrency and backpressure validation | 3.3 |
 | Empty trade vector conflates rejection and acceptance without fills. is_filled() cannot distinguish exact reductions from executions | 3.4 |

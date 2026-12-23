@@ -46,7 +46,6 @@ void pin_thread(std::thread& t, int core_id) {
 // -------------------------------------------------------
 // Shared state between producer and engine thread
 // -------------------------------------------------------
-static SlabAllocator<Order, ORDER_CAPACITY>* order_pool = nullptr;
 OrderQueue order_queue;
 
 // Signal: producer sets this when done sending
@@ -119,6 +118,8 @@ void producer_fn() {
 
 
 void engine_fn() {
+    // The book borrows order addresses and must be destroyed before the slab.
+    SlabAllocator<Order, ORDER_CAPACITY> order_pool;
     OrderBook book;
     uint64_t  processed = 0;
     uint64_t  trades    = 0;
@@ -129,7 +130,7 @@ void engine_fn() {
         if (item.has_value()) {
             Order order = item->to_order();
             // Only limits can outlive this iteration.
-            Order* o = item->type == OrderType::LIMIT ? order_pool->make(order) : &order;
+            Order* o = item->type == OrderType::LIMIT ? order_pool.make(order) : &order;
             if (!o) throw std::logic_error("missing reserved order slot");
             trades += book.add_order(o).size();
             processed++;
@@ -160,8 +161,6 @@ int main(int argc, char* argv[]) {
 
     std::signal(SIGINT, signal_handler);
     std::signal(SIGTERM, signal_handler);
-
-    order_pool = new SlabAllocator<Order, ORDER_CAPACITY>();
 
     // ---- mode detection ----
     bool grpc_mode = false;
@@ -235,7 +234,6 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    delete order_pool;
     return 0;
 }
 

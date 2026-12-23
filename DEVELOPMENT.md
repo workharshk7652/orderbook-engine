@@ -153,3 +153,19 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** All 52 cases passed, including two new queue tests. Synthetic replay processed 100,000 events with 50,000 trades. CSV and in-process RPC smoke checks passed.
 
 **Limitations** Main still owns the slab. Without recycling, 500,000 limit submissions exhaust admission even when every pair trades. No latency or concurrent load measurements were taken.
+
+## 2.3. Engine-owned slab allocator
+
+**Objective** Keep slab operations on the matching thread and make slot reuse valid for both object representations.
+
+**Previous implementation** Main owned a global pool pointer. Free-list writes relied on casts, odd-sized strides could misalign links, and throwing constructors consumed capacity.
+
+**Solution** Construct the pool before the book in engine_fn. Align the mapping and slot stride for both types, explicitly construct free nodes and return the slot if make throws.
+
+**Technical takeaway** Reverse destruction order keeps the pool alive until the book releases its references. Single-thread ownership permits O(1) free-list operations without synchronization. Setup remains O(N).
+
+**Example** On this build, a nine-byte payload needs a 16-byte stride to keep every free-list pointer aligned. Order retains a 64-byte stride.
+
+**Results** All 55 Debug cases passed. The 11 allocator cases passed separate ASan and UBSan runs. A temporary replay trace confirmed that the same worker mapped and unmapped the slab.
+
+**Limitations** Individual orders still await reclamation. Duplicate and foreign returns are unchecked. Replay timing now includes pool setup and teardown. No speedup was measured.

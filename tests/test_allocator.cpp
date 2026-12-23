@@ -137,3 +137,52 @@ TEST(SlabAllocator, MakeAndDestroyReuseSlot) {
     pool.destroy(second);
     EXPECT_EQ(pool.available(), 1u);
 }
+
+TEST(SlabAllocator, ConstructorFailureRestoresCapacity) {
+    struct Item {
+        uint64_t value;
+
+        explicit Item(uint64_t n) : value(n) {
+            if (n == 0) throw std::invalid_argument("zero");
+        }
+    };
+
+    SlabAllocator<Item, 1> pool;
+    EXPECT_THROW(pool.make(0), std::invalid_argument);
+    EXPECT_TRUE(pool.empty());
+    EXPECT_EQ(pool.available(), 1u);
+    Item* item = pool.make(42);
+    ASSERT_NE(item, nullptr);
+    EXPECT_EQ(item->value, 42u);
+    pool.destroy(item);
+}
+
+TEST(SlabAllocator, OddSizedSlotsAlignFreeNodes) {
+    struct Item {
+        char data[sizeof(void*) + 1];
+    };
+
+    SlabAllocator<Item, 3> pool;
+    Item* items[3];
+    for (auto& item : items) {
+        item = pool.make();
+        ASSERT_NE(item, nullptr);
+        EXPECT_EQ(reinterpret_cast<uintptr_t>(item) % alignof(void*), 0u);
+    }
+    for (auto* item : items)
+        pool.destroy(item);
+    EXPECT_TRUE(pool.empty());
+}
+
+TEST(SlabAllocator, SupportsOverAlignedObjects) {
+    struct alignas(8192) Item {
+        uint64_t value;
+    };
+
+    SlabAllocator<Item, 2> pool;
+    for (int i = 0; i < 2; ++i) {
+        Item* item = pool.allocate();
+        ASSERT_NE(item, nullptr);
+        EXPECT_EQ(reinterpret_cast<uintptr_t>(item) % alignof(Item), 0u);
+    }
+}
