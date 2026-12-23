@@ -169,3 +169,19 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** All 55 Debug cases passed. The 11 allocator cases passed separate ASan and UBSan runs. A temporary replay trace confirmed that the same worker mapped and unmapped the slab.
 
 **Limitations** Individual orders still await reclamation. Duplicate and foreign returns are unchecked. Replay timing now includes pool setup and teardown. No speedup was measured.
+
+## 2.4. Reclaim resting orders
+
+**Objective** Bound slab use by concurrent resting orders and recover from genuine exhaustion.
+
+**Previous implementation** Every incoming limit consumed a permanent admission. Replay stopped at 500,000 submissions even with an empty book.
+
+**Solution** Match local events first. Allocate only a residual limit and recycle each resting order after unlinking it and erasing its ID. Copy before repricing and release remaining orders at teardown. Keep borrowed orders separate. Track live slots in a bitmap to reject invalid returns.
+
+**Technical takeaway** Slot allocation and release remain O(1) with one extra bit per slot. A crossing order can execute at capacity because any fill leaving an incoming remainder also frees a counterparty slot.
+
+**Example** A one-slot book holding a bid for 20 can accept a crossing sell for 30. The sell remainder of 10 reuses the bid slot.
+
+**Results** The 500,002-row replay completed with 250,001 trades. A full-book replay rejected one bid and recovered after cancellation. All 61 tests passed in Debug, ASan and UBSan runs.
+
+**Limitations** Enqueue acknowledgements omit engine rejections. A bitmap cannot distinguish stale addresses after reuse. No throughput, TSan or coordinated RPC shutdown result is claimed.

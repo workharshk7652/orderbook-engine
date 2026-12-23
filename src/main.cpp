@@ -12,7 +12,6 @@
 #include <thread>
 #include <atomic>
 #include <chrono>
-#include <stdexcept>
 #include <csignal>
 
 // -------------------------------------------------------
@@ -86,7 +85,7 @@ void producer_fn() {
                 .side = (i % 2 == 0) ? Side::BUY : Side::SELL,
                 .type = OrderType::LIMIT
             };
-            if (!order_queue.submit(event)) break;
+            order_queue.submit(event);
             sent++;
         }
     } else {
@@ -102,10 +101,7 @@ void producer_fn() {
                 continue;
             }
 
-            if (!order_queue.submit(event)) {
-                std::cerr << "[producer] pool exhausted after " << sent << " orders\n";
-                break;
-            }
+            order_queue.submit(event);
             sent++;
         }
     }
@@ -120,7 +116,8 @@ void producer_fn() {
 void engine_fn() {
     // The book borrows order addresses and must be destroyed before the slab.
     SlabAllocator<Order, ORDER_CAPACITY> order_pool;
-    OrderBook book;
+    PooledOrderBook<ORDER_CAPACITY> book(order_pool);
+    uint64_t exhausted = 0;
     uint64_t  processed = 0;
     uint64_t  trades    = 0;
 
@@ -128,11 +125,9 @@ void engine_fn() {
         auto item = order_queue.pop();
 
         if (item.has_value()) {
-            Order order = item->to_order();
-            // Only limits can outlive this iteration.
-            Order* o = item->type == OrderType::LIMIT ? order_pool.make(order) : &order;
-            if (!o) throw std::logic_error("missing reserved order slot");
-            trades += book.add_order(o).size();
+            auto result = book.add_event(*item);
+            if (result) trades += result->size();
+            else ++exhausted;
             processed++;
         } else {
             if (shutdown_requested.load(std::memory_order_acquire)
@@ -146,6 +141,8 @@ void engine_fn() {
         }
     }
 
+    if (exhausted)
+        std::cerr << "[engine] pool exhausted, rejected=" << exhausted << "\n";
     total_trades.store(trades, std::memory_order_relaxed);
     std::cout << "[engine]   processed=" << processed
               << "  trades=" << trades << "\n";

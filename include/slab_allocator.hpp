@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <algorithm>
+#include <bitset>
 #include <limits>
 #include <memory>
 #include <new>
@@ -39,7 +40,9 @@ class SlabAllocator {
     void* mem_ = nullptr;
     FreeNode* free_head_ = nullptr;
 
-    size_t  allocated_   = 0;
+    uintptr_t base_ = 0;
+    std::bitset<N> in_use_;
+    size_t allocated_ = 0;
 
 public:
 
@@ -65,6 +68,7 @@ public:
         size_t space = mapping_size;
         std::align(alignof(Slot), N * sizeof(Slot), start, space);
         Slot* slots = ::new (start) Slot[N];
+        base_ = reinterpret_cast<uintptr_t>(slots);
         for (size_t i = N; i-- > 0;)
             free_head_ = ::new (slots[i].storage) FreeNode{free_head_};
     }
@@ -85,16 +89,24 @@ public:
 
         FreeNode* node = free_head_;
         free_head_ = node->next;
+        in_use_[(reinterpret_cast<uintptr_t>(node) - base_) / sizeof(Slot)] = true;
         allocated_++;
 
         return reinterpret_cast<T*>(node);
     }
 
-    void deallocate(T* ptr) {
-        if(ptr == nullptr) return;
+    bool deallocate(T* ptr) {
+        const uintptr_t offset = reinterpret_cast<uintptr_t>(ptr) - base_;
+        if (!ptr || offset >= N * sizeof(Slot) || offset % sizeof(Slot) != 0)
+            return false;
 
+        const size_t index = offset / sizeof(Slot);
+        if (!in_use_[index]) return false;
+
+        in_use_[index] = false;
         free_head_ = ::new (static_cast<void*>(ptr)) FreeNode{free_head_};
-        allocated_--;
+        --allocated_;
+        return true;
     }
 
     template<typename... Args>
@@ -110,10 +122,9 @@ public:
         }
     }
 
-    void destroy(T* ptr) {
-        if(ptr == nullptr) return;
-        ptr->~T();
-        deallocate(ptr);
+    bool destroy(T* ptr) {
+        // Constructing the free node ends the trivially destructible object's lifetime.
+        return deallocate(ptr);
     }
 
     size_t allocated()  const { return allocated_; }

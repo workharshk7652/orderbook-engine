@@ -775,3 +775,107 @@ TEST(OrderBook, DisplayShowsFiveLowestAsks) {
     }
     EXPECT_EQ(output.find("qty=6\n"), std::string::npos);
 }
+
+TEST(PooledOrderBook, RejectsAndExpiriesDoNotConsumeSlots) {
+    SlabAllocator<Order, 1> pool;
+    PooledOrderBook<1> book(pool);
+    OrderEvent bid{1, 500, 1, 10, 1, Side::BUY, OrderType::LIMIT};
+    OrderEvent market{2, 0, 2, 20, 1, Side::SELL, OrderType::MARKET};
+
+    EXPECT_TRUE(book.add_event(market));
+    auto invalid = bid;
+    invalid.quantity = 0;
+    EXPECT_TRUE(book.add_event(invalid));
+    EXPECT_TRUE(pool.empty());
+    ASSERT_TRUE(book.add_event(bid));
+    ASSERT_TRUE(pool.full());
+    auto duplicate = bid;
+    duplicate.side = Side::SELL;
+    auto rejected = book.add_event(duplicate);
+    ASSERT_TRUE(rejected);
+    EXPECT_TRUE(rejected->empty());
+    EXPECT_TRUE(pool.full());
+    auto trades = book.add_event(market);
+    ASSERT_TRUE(trades);
+    ASSERT_EQ(trades->size(), 1u);
+    EXPECT_EQ(trades->front().quantity, 10u);
+    EXPECT_TRUE(pool.empty());
+    EXPECT_TRUE(book.check_invariants());
+}
+
+TEST(PooledOrderBook, FullPoolCanMatchAndRestTheResidual) {
+    SlabAllocator<Order, 1> pool;
+    PooledOrderBook<1> book(pool);
+    OrderEvent bid{1, 500, 1, 20, 1, Side::BUY, OrderType::LIMIT};
+    OrderEvent ask{2, 501, 2, 30, 1, Side::SELL, OrderType::LIMIT};
+    ASSERT_TRUE(book.add_event(bid));
+    EXPECT_FALSE(book.add_event(ask));
+    EXPECT_TRUE(book.check_invariants());
+    EXPECT_FALSE(book.cancel_order(2));
+
+    ask.price = 500;
+    auto trades = book.add_event(ask);
+    ASSERT_TRUE(trades);
+    ASSERT_EQ(trades->size(), 1u);
+    EXPECT_EQ(trades->front().quantity, 20u);
+    EXPECT_EQ(trades->front().buy_order_id, 1u);
+    EXPECT_TRUE(pool.full());
+    EXPECT_FALSE(book.cancel_order(1));
+    EXPECT_TRUE(book.check_invariants());
+    EXPECT_TRUE(book.cancel_order(2, 10));
+    EXPECT_TRUE(pool.empty());
+    EXPECT_TRUE(book.add_event(bid));
+}
+
+TEST(PooledOrderBook, PartialFillsAndCancelsKeepLiveOrders) {
+    SlabAllocator<Order, 2> pool;
+    PooledOrderBook<2> book(pool);
+    ASSERT_TRUE(book.add_event({1, 500, 1, 10, 1, Side::SELL, OrderType::LIMIT}));
+    ASSERT_TRUE(book.add_event({2, 501, 2, 30, 1, Side::SELL, OrderType::LIMIT}));
+    auto trades = book.add_event({3, 501, 3, 20, 1, Side::BUY, OrderType::LIMIT});
+    ASSERT_TRUE(trades);
+    ASSERT_EQ(trades->size(), 2u);
+    EXPECT_EQ(pool.allocated(), 1u);
+    EXPECT_TRUE(book.cancel_order(2, 5));
+    EXPECT_EQ(pool.allocated(), 1u);
+    EXPECT_TRUE(book.check_invariants());
+    ASSERT_TRUE(book.add_event({2, 0, 4, 0, 1, Side::BUY, OrderType::CANCEL}));
+    EXPECT_TRUE(pool.empty());
+    EXPECT_FALSE(book.cancel_order(2));
+    EXPECT_TRUE(book.check_invariants());
+}
+
+TEST(PooledOrderBook, RepricingAndTeardownReleaseEverySlot) {
+    SlabAllocator<Order, 2> pool;
+    {
+        PooledOrderBook<2> book(pool);
+        ASSERT_TRUE(book.add_event({1, 500, 1, 20, 1, Side::BUY, OrderType::LIMIT}));
+        ASSERT_TRUE(book.add_event({2, 505, 2, 10, 1, Side::SELL, OrderType::LIMIT}));
+        ASSERT_TRUE(book.modify_order(1, 501, 20, 3));
+        EXPECT_TRUE(pool.full());
+        auto trades = book.modify_order(1, 505, 20, 4);
+        ASSERT_TRUE(trades);
+        ASSERT_EQ(trades->size(), 1u);
+        EXPECT_EQ(trades->front().price, 505);
+        EXPECT_EQ(trades->front().buy_order_id, 1u);
+        EXPECT_EQ(pool.allocated(), 1u);
+        EXPECT_TRUE(book.check_invariants());
+        ASSERT_TRUE(book.add_event({3, 505, 5, 10, 1, Side::BUY, OrderType::LIMIT}));
+        EXPECT_TRUE(pool.full());
+    }
+    EXPECT_TRUE(pool.empty());
+}
+
+TEST(PooledOrderBook, SustainedReuseWithOneSlot) {
+    SlabAllocator<Order, 1> pool;
+    PooledOrderBook<1> book(pool);
+    for (uint64_t i = 1; i <= 10000; ++i) {
+        ASSERT_TRUE(book.add_event({i, 500, i, 10, 1, Side::BUY, OrderType::LIMIT}));
+        auto trades = book.add_event({i + 1, 500, i, 10, 1, Side::SELL, OrderType::LIMIT});
+        ASSERT_TRUE(trades);
+        ASSERT_EQ(trades->size(), 1u);
+        ASSERT_EQ(trades->front().buy_order_id, i);
+        ASSERT_TRUE(pool.empty());
+        ASSERT_TRUE(book.check_invariants());
+    }
+}

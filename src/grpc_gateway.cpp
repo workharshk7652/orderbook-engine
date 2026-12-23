@@ -28,7 +28,7 @@ class OrderBookServiceImpl final
     OrderQueue& queue_;
     std::mutex submit_mutex_;
 
-    bool submit(const orderbook::OrderRequest& req) {
+    void submit(const orderbook::OrderRequest& req) {
         OrderEvent event{
             .id = req.order_id(),
             .price = req.price(),
@@ -39,9 +39,9 @@ class OrderBookServiceImpl final
             .type = req.type() == "CANCEL" ? OrderType::CANCEL
                   : req.type() == "MARKET" ? OrderType::MARKET : OrderType::LIMIT
         };
-        // Admission and publication share single-producer state.
+        // Only one RPC handler can publish to the SPSC ring at a time.
         std::lock_guard lock(submit_mutex_);
-        return queue_.submit(event);
+        queue_.submit(event);
     }
 
     std::once_flag bind_symbol_;
@@ -64,8 +64,7 @@ public:
         if (!accepts_symbol(req->symbol()))
             return {grpc::StatusCode::INVALID_ARGUMENT, "symbol mismatch"};
 
-        if (!submit(*req))
-            return {grpc::StatusCode::RESOURCE_EXHAUSTED, "pool exhausted"};
+        submit(*req);
 
         resp->set_order_id(req->order_id());
         resp->set_status("ACCEPTED");
@@ -84,7 +83,7 @@ public:
             if (!accepts_symbol(req.symbol()))
                 return {grpc::StatusCode::INVALID_ARGUMENT, "symbol mismatch"};
 
-            if (!submit(req)) break;
+            submit(req);
 
             count++;
             resp.set_order_id(req.order_id());

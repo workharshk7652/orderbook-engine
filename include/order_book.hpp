@@ -2,6 +2,7 @@
 #pragma once
 
 #include "order.hpp"
+#include "slab_allocator.hpp"
 
 #include <map>
 #include <optional>
@@ -49,57 +50,86 @@ struct PriceLevel {
     bool empty() const { return head == nullptr;}
 };
 
-class OrderBook {
-    public:
+// Capacity zero keeps the caller-owned API. Pooled books retain only their own copies.
+template<size_t Capacity>
+class BasicOrderBook {
+public:
+    BasicOrderBook() requires (Capacity == 0) = default;
 
-    OrderBook() = default;
+    explicit BasicOrderBook(SlabAllocator<Order, Capacity>& pool) requires (Capacity > 0)
+        : pool_(&pool) {}
 
-    OrderBook(const OrderBook&) = delete;
-    OrderBook& operator=(const OrderBook&) = delete;
+    BasicOrderBook(const BasicOrderBook&) = delete;
+    BasicOrderBook& operator=(const BasicOrderBook&) = delete;
 
-    OrderBook(OrderBook&&) = delete;
-    OrderBook& operator=(OrderBook&&) = delete;
+    ~BasicOrderBook() {
+        if constexpr (Capacity > 0) {
+            while (!order_map.empty())
+                cancel_order(order_map.begin()->first);
+        }
+    }
 
-    std::vector<Trade> add_order(Order* o) {
-        if (!o || (symbol_id && o->symbol_id != *symbol_id)) return {};
+    std::vector<Trade> add_order(Order* o) requires (Capacity == 0) {
+        return *process(o);
+    }
+
+    // A disengaged result means a limit could not rest because the pool was full.
+    std::optional<std::vector<Trade>> add_event(const OrderEvent& event) requires (Capacity > 0) {
+        Order incoming = event.to_order();
+        return process(&incoming);
+    }
+
+private:
+    std::optional<std::vector<Trade>> process(Order* o) {
+        if (!o || (symbol_id && o->symbol_id != *symbol_id)) return std::vector<Trade>{};
 
         if(o->type == OrderType::CANCEL) {
             cancel_order(o->id);
-            return {};
+            return std::vector<Trade>{};
         }
 
         const bool is_limit = o->type == OrderType::LIMIT;
         if (!is_limit && o->type != OrderType::MARKET)
-            return {};
+            return std::vector<Trade>{};
 
         if (o->side != Side::BUY && o->side != Side::SELL)
-            return {};
+            return std::vector<Trade>{};
 
         if ((is_limit && o->price <= 0) || o->quantity == 0 ||
             o->remaining_qty != o->quantity)
-            return {};
+            return std::vector<Trade>{};
 
         if (order_map.contains(o->id))
-            return {};
+            return std::vector<Trade>{};
 
         if (!symbol_id) symbol_id = o->symbol_id;
         auto trades = match(o);
 
         if (is_limit && !o->is_filled()) {
+            if constexpr (Capacity > 0) {
+                // A sweep with a residual has already freed at least one resting slot.
+                if (pool_->full()) return std::nullopt;
+            }
             auto& levels = (o->side == Side::BUY) ? bid_levels : ask_levels;
 
-            auto lvl_it = levels.try_emplace(o->price).first;
+            auto [lvl_it, created] = levels.try_emplace(o->price);
             auto& level = lvl_it->second;
-
-            level.price = o->price;
-            level.push_back(o);
-
-            order_map.emplace(o->id, OrderEntry{o, lvl_it});
+            try {
+                auto& entry = order_map.emplace(o->id, OrderEntry{o, lvl_it}).first->second;
+                if constexpr (Capacity > 0)
+                    entry.order = pool_->make(*o);
+                level.price = o->price;
+                level.push_back(entry.order);
+            } catch (...) {
+                if (created) levels.erase(lvl_it);
+                throw;
+            }
         }
 
         return trades;
     }
 
+public:
     bool cancel_order(uint64_t order_id, std::optional<uint32_t> quantity = std::nullopt) {
         auto it = order_map.find(order_id);
         if (it == order_map.end()) return false;
@@ -126,6 +156,8 @@ class OrderBook {
 
         if (level.empty())
             levels.erase(lvl_it);
+        if constexpr (Capacity > 0)
+            pool_->destroy(o);
         return true;
     }
 
@@ -138,11 +170,16 @@ class OrderBook {
 
         Order* o = it->second.order;
         if (price != o->price) {
+            Order replacement{};
+            if constexpr (Capacity > 0) {
+                replacement = *o;
+                o = &replacement;
+            }
             cancel_order(order_id);
             o->price = price;
             o->quantity = o->remaining_qty = quantity;
             o->timestamp = timestamp;
-            return add_order(o);
+            return process(o);
         }
 
         auto& level = it->second.level->second;
@@ -230,6 +267,7 @@ class OrderBook {
         PriceMap::iterator level;
     };
 
+    SlabAllocator<Order, Capacity>* pool_ = nullptr;
     std::optional<uint32_t> symbol_id;
     PriceMap bid_levels;
     PriceMap ask_levels;
@@ -275,9 +313,16 @@ class OrderBook {
 
                 if (level.empty())
                     levels.erase(it);
+                if constexpr (Capacity > 0)
+                    pool_->destroy(resting);
             }
         }
 
         return trades;
     }
 };
+
+using OrderBook = BasicOrderBook<0>;
+
+template<size_t Capacity>
+using PooledOrderBook = BasicOrderBook<Capacity>;

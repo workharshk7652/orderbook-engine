@@ -186,3 +186,28 @@ TEST(SlabAllocator, SupportsOverAlignedObjects) {
         EXPECT_EQ(reinterpret_cast<uintptr_t>(item) % alignof(Item), 0u);
     }
 }
+
+TEST(SlabAllocator, RejectForeignAndDuplicateReturns) {
+    SlabAllocator<Order, 2> pool;
+    SlabAllocator<Order, 1> other;
+    Order* a = pool.make();
+    Order* b = other.make();
+    ASSERT_NE(a, nullptr);
+    ASSERT_NE(b, nullptr);
+    EXPECT_FALSE(pool.destroy(b));
+    EXPECT_FALSE(pool.deallocate(nullptr));
+    EXPECT_EQ(pool.allocated(), 1u);
+    ASSERT_TRUE(pool.destroy(a));
+    EXPECT_FALSE(pool.destroy(a));
+    EXPECT_EQ(pool.available(), 2u);
+    EXPECT_TRUE(other.destroy(b));
+
+    Order* first = pool.make();
+    Order* second = pool.make();
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+    EXPECT_NE(first, second);
+    EXPECT_TRUE(pool.full());
+    EXPECT_TRUE(pool.destroy(first));
+    EXPECT_TRUE(pool.destroy(second));
+}

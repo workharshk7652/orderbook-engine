@@ -58,7 +58,7 @@ static void BM_FullEngine(benchmark::State& state) {
         // fresh book and pool each iteration
         // state.iterations controls how many orders
         SlabAllocator<Order, 100'000> pool;
-        OrderBook book;
+        PooledOrderBook<100'000> book(pool);
 
         size_t count = std::min(
             g_lines.size(),
@@ -69,10 +69,7 @@ static void BM_FullEngine(benchmark::State& state) {
             OrderEvent event{};
             if (!LobsterParser::parse_row(g_lines[i], &event)) continue;
 
-            Order order = event.to_order();
-            Order* o = event.type == OrderType::LIMIT ? pool.make(order) : &order;
-            if (!o) break;
-            book.add_order(o);
+            if (!book.add_event(event)) break;
         }
     }
 

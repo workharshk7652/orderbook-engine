@@ -150,22 +150,26 @@ TEST(SPSC, OrderEventSurvivesProducerAndRingReuse) {
     EXPECT_EQ(order.next, nullptr);
 }
 
-TEST(SPSC, OrderQueueReservesSlotsOnlyForLimits) {
+TEST(SPSC, OrderQueueAcceptsBeyondPoolCapacity) {
     auto queue = std::make_unique<OrderQueue>();
     OrderEvent event{};
     event.type = OrderType::LIMIT;
     for (size_t i = 0; i < ORDER_CAPACITY; ++i) {
         event.id = i + 1;
-        ASSERT_TRUE(queue->submit(event));
+        queue->submit(event);
         auto item = queue->pop();
         ASSERT_TRUE(item);
         ASSERT_EQ(item->id, event.id);
     }
-    EXPECT_FALSE(queue->submit(event));
+    event.id = ORDER_CAPACITY + 1;
+    queue->submit(event);
+    auto next = queue->pop();
+    ASSERT_TRUE(next);
+    EXPECT_EQ(next->id, event.id);
     EXPECT_TRUE(queue->empty());
     for (auto type : {OrderType::CANCEL, OrderType::MARKET}) {
         event.type = type;
-        ASSERT_TRUE(queue->submit(event));
+        queue->submit(event);
         auto item = queue->pop();
         ASSERT_TRUE(item);
         EXPECT_EQ(item->type, type);

@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow. Append verified results and engineering decisions to [DEVELOPMENT.md](DEVELOPMENT.md) after each completed submodule.
 
-**Next up is 2.4, safe memory reclamation.** Await the next command. Module 2 is in progress. All entries from 2.4 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 2.5, hot-path allocation analysis.** Await the next command. Module 2 is in progress. All entries from 2.5 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -114,9 +114,25 @@ g++ -std=c++20 -g -O1 -fsanitize="$SAN" -fno-sanitize-recover=all -fno-omit-fram
 
 Both passed 11/11 with no findings. LeakSanitizer required a rerun outside sandbox tracing. A temporary linker trace using --wrap=mmap and --wrap=munmap showed the same worker mapping and successfully unmapping 32,000,063 bytes during synthetic replay (100,000 orders, 50,000 trades). The 2.1 replay still exhausted admission after 500,000 limits and 250,000 trades. No TSan or benchmark run.
 
+### 2.4. Safe memory reclamation — complete
+
+The engine and full-engine benchmark use PooledOrderBook with an engine-local slab. OrderBook retains caller-owned semantics. Both use the same matching code. Pooled events match on the stack and allocate only a resting limit remainder. A full pool can still execute crossings. If a trade leaves a remainder it must have exhausted at least one counterparty, freeing a slot. A noncrossing limit at capacity returns nullopt. The engine counts that rejection and continues consuming events.
+
+Full fills and cancellations unlink orders and erase their index entries before reuse. Reductions keep their slot. Repricing copies the order before cancellation. Book teardown cancels all remaining orders before the slab unmaps. A one-bit-per-slot allocation map rejects foreign, misaligned and already-free returns. It cannot identify a stale pointer after address reuse. No pooled order pointer escapes the book API.
+
+Removed the temporary producer-side limit count. The queue test now verifies delivery beyond 500,000 submissions. RPC ACCEPTED still acknowledges enqueue only. Capacity failures are counted at the engine and no longer reported synchronously by the gateway. End-to-end responses and coordinated thread shutdown remain in 3.4–3.5.
+
+Baseline commands passed 3/3 CTest targets with 61/61 cases (41 book including 5 pooled, 8 SPSC, 12 allocator). Focused filters were PooledOrderBook.*, *RejectForeign* and *BeyondPool*. The pooled tests cover 10,000 one-slot reuse cycles, rejection, market expiry, partial and complete removal, repricing, exhaustion recovery and shutdown with live orders. The temporary in-process RPC smoke test passed.
+
+The 2.1 replay now processes all 500,002 rows and generates 250,001 trades. A second replay submitted 500,001 equal bids, cancelled ID 1, added a higher bid and crossed it. All 500,004 events were processed with one capacity rejection and one trade. Separate ASan and UBSan binaries passed all 61 tests without findings. LeakSanitizer required a rerun outside sandbox tracing. Reproduce with SAN set to address and undefined separately.
+
+```sh
+g++ -std=c++20 -O0 -g -fsanitize="$SAN" -fno-sanitize-recover=all -fno-omit-frame-pointer -no-pie -Iinclude tests/test_allocator.cpp tests/test_order_book.cpp tests/test_spsc.cpp -lgtest_main -lgtest -pthread -o "/tmp/tests-$SAN"
+"/tmp/tests-$SAN"
+```
+
 ### Remaining memory work
 
-- **2.4** Recycle filled and cancelled slots once all references are gone. Test rejection, market expiry, exhaustion, sustained reuse and shutdown for leaks and stale references.
 - **2.5** Account for allocations in maps, the hash index, trade vectors and other containers. Measure a defined operation boundary before optimizing or claiming allocation freedom.
 
 ## 3. Concurrency and networking
@@ -177,9 +193,7 @@ Update this register with evidence as work progresses.
 
 | Current issue | Target |
 |---|---|
-| Limit admissions still exhaust after 500,000 submissions, no slot recycling | 2.4 |
-| Foreign and duplicate slot returns remain unchecked | 2.4 |
-| Ambiguous stream exhaustion and unsafe shutdown | 3.3–3.5 |
+| RPC acknowledgements omit engine capacity failures and shutdown coordination remains incomplete | 3.3–3.5 |
 | Serialized RPC submission needs concurrency and backpressure validation | 3.3 |
 | Empty trade vector conflates rejection and acceptance without fills. is_filled() cannot distinguish exact reductions from executions | 3.4 |
 | Misleading parser name and incomplete historical event semantics | 4.1–4.3 |
