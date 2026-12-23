@@ -329,3 +329,19 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** 104 tests passed. Python reproduced the AAPL totals. Of 8,007,820 displayed observations, 24.89% matched side, price and size. No full ten-level row matched.
 
 **Limitations** Missing initial orders and unobserved changes outside the top ten leave gaps and stale volume. Counts describe this session only.
+
+## 4.4. Reproducible stochastic workloads
+
+**Objective** Control arrival counts and workload composition while keeping cancellations consistent with matching.
+
+**Previous implementation** The global RNG depended on call order. Arrival counts were always fixed. Filled IDs remained eligible for deletion with placeholder price, side and size.
+
+**Solution** Seed each workload locally. Use GBM log returns and the exact OU transition before flooring spreads. Sample five-minute counts conditionally by multinomial or independently by Poisson. Track FIFO fills using bid and ask heaps and sample live remainders from a dense list.
+
+**Technical takeaway** Swap removal and random selection cost O(1) in the list. Heap pushes and pops cost O(log A) for A live orders, with occasional linear cleanup of cancelled entries. A sweep can consume multiple orders.
+
+**Example** A sell for 20 partially executed for 7 can only be deleted for its remaining 13 shares at its original price.
+
+**Results** 114 tests passed. With seed 44 and n=100,000, fixed mode produced 100,000 events and Poisson mode 100,120. C++ replay verified all 59,432 cancellations across both workloads.
+
+**Limitations** The simulator assumes sufficient matching capacity and no external orders. Mix probabilities are conditional. The synthetic parameters have no empirical calibration.

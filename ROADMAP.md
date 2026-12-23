@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow. Append verified results and engineering decisions to [DEVELOPMENT.md](DEVELOPMENT.md) after each completed submodule.
 
-**Next up is 4.4, simulation validation.** Await the next command. All entries from 4.4 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 5.1, independent reference matcher.** Await the next command. All entries from 5.1 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -262,7 +262,20 @@ Row 1 had only one known level out of twenty. At row 630 the bid at 5849900 had 
 
 The baseline Debug commands passed 8/8 CTest targets and 104 cases. `python3 tests/test_historical_replay.py ./build-debug/engine -v` passed 7/7. A temporary independent Python replay reproduced the comparison totals. A separate C++ harness built with `-O1 -fsanitize=undefined -fno-sanitize-recover=undefined` processed all rows without diagnostics. No benchmark.
 
-- **4.4** Retain and validate geometric Brownian motion for mid-price, Ornstein–Uhlenbeck spreads and intraday arrival intensity. Distinguish fixed-count conditional sampling from unconditional Poisson arrivals. Track active orders for realistic cancellations. Reproduce configurable workload mixes with fixed seeds.
+### 4.4. Stochastic simulator — complete
+
+Both simulator scripts accept --seed, --arrivals, --n, --cancel-prob and --buy-prob. A local NumPy generator drives GBM log returns, the exact OU transition before a minimum spread floor, arrivals and order choices. The U-shaped intensity is constant within each five-minute bucket. Fixed mode conditions on exactly n events via a multinomial draw. Poisson mode draws independent bucket counts whose means sum to n. Arrival times are uniform within buckets.
+
+Cancellation probability applies only when resting orders exist. Buy probability applies to submissions. Price-time heaps track fills and an indexed list samples live remainders uniformly. Type-3 rows preserve side, price and remaining size. The simulator assumes an empty book with sufficient capacity. It does not model slab rejection or external flow. Parameters are illustrative and uncalibrated. Generated rows stay in memory.
+
+```sh
+python3 -B tests/test_market_sim.py build-debug/engine -v
+python3 simulator/market_sim.py --seed 44 --arrivals fixed --n 100000 --out /tmp/44fixed.csv
+./build-debug/engine /tmp/44fixed.csv
+python3 simulator/feed_engine.py --engine ./build-debug/engine --arrivals poisson --seed 44 --n 100000 --out /tmp/feed44.csv --plot-dir /tmp/plot44dir
+```
+
+All baseline Debug commands passed 9/9 targets and 114 cases including 10 simulator tests (NumPy 1.26.4). At expected count 100 over 1,000 Poisson days, the sample mean was 99.935 and population variance 104.099. Fixed replay processed 100,000 events and 40,401 trades. Poisson replay processed 100,120 events and 40,524 trades. Both skipped only the header. A temporary C++ OrderBook check confirmed all 29,717 fixed and 29,715 Poisson deletions against resting IDs, sides, prices and quantities, including 6,707 partially filled orders. Plot generation and byte-identical Poisson CSV regeneration passed. No sanitizer or performance benchmark.
 
 ## 5. Correctness validation
 

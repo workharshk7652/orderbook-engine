@@ -96,6 +96,14 @@ add_test(NAME AllocatorTests  COMMAND test_allocator)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
+        execute_process(COMMAND ${Python3_EXECUTABLE} -c "import numpy"
+                        RESULT_VARIABLE numpy_status ERROR_QUIET)
+        if(numpy_status EQUAL 0)
+            add_test(NAME MarketSimulationTests
+                COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_market_sim.py $<TARGET_FILE:engine>)
+        else()
+            message(STATUS "Skipping simulator tests because NumPy is unavailable")
+        endif()
         add_test(NAME HistoricalReplayTests
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_historical_replay.py $<TARGET_FILE:engine>)
         add_test(NAME WorkerAffinityTests
