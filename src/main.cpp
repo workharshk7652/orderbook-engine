@@ -6,6 +6,9 @@
 #include "fix_parser.hpp" 
 #include "grpc_gateway.hpp" 
 
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
 #include <iostream>
 #include <fstream>
 #include <string>
@@ -15,32 +18,77 @@
 #include <csignal>
 #include <vector>
 
-// -------------------------------------------------------
-// Thread pinning helper
-// Pins a thread to a specific CPU core.
-// Prevents OS from migrating thread to another core —
-// keeps the engine's working set warm in L1/L2 cache.
-// -------------------------------------------------------
 #ifdef __linux__
-#include <pthread.h>
 #include <sched.h>
 #endif
 
+struct WorkerCpus {
+    int producer = -1;
+    int engine = -1;
+};
 
-void pin_thread(std::thread& t, int core_id) {
-    cpu_set_t cpuset;
-    CPU_ZERO(&cpuset);
-    CPU_SET(core_id, &cpuset);
-    int rc = pthread_setaffinity_np(
-        t.native_handle(),
-        sizeof(cpu_set_t),
-        &cpuset
-    );
-    if (rc != 0) {
-        std::cerr << "Warning: could not pin thread to core "
-                  << core_id << "\n";
-        // non-fatal — continue without pinning
+static WorkerCpus select_worker_cpus() {
+    WorkerCpus cpus;
+#ifdef __linux__
+    cpu_set_t allowed;
+    if (sched_getaffinity(0, sizeof(allowed), &allowed) != 0) {
+        std::perror("sched_getaffinity");
+        return cpus;
     }
+
+    // Siblings have identical lists even when the launch mask excludes some CPUs.
+    std::string first_core;
+    for (int cpu = 0; cpu < CPU_SETSIZE; ++cpu) {
+        if (!CPU_ISSET(cpu, &allowed)) continue;
+
+        std::ifstream topology("/sys/devices/system/cpu/cpu" + std::to_string(cpu)
+                               + "/topology/thread_siblings_list");
+        std::string siblings;
+        topology >> siblings;
+        if (cpus.producer == -1) {
+            cpus.producer = cpus.engine = cpu;
+            first_core = siblings;
+            continue;
+        }
+
+        if (cpus.engine == cpus.producer) cpus.engine = cpu;
+        if (first_core.empty()) break;
+        if (!siblings.empty() && siblings != first_core) {
+            cpus.engine = cpu;
+            break;
+        }
+    }
+#endif
+    return cpus;
+}
+
+static void pin_worker(const char* role, int cpu) {
+#ifdef __linux__
+    if (cpu < 0) return;
+    cpu_set_t mask;
+    CPU_ZERO(&mask);
+    CPU_SET(cpu, &mask);
+    if (sched_setaffinity(0, sizeof(mask), &mask) != 0) {
+        std::fprintf(stderr, "[%s] cannot pin to CPU %d (%s)\n", role, cpu, std::strerror(errno));
+        return;
+    }
+
+    if (sched_getaffinity(0, sizeof(mask), &mask) != 0) {
+        std::fprintf(stderr, "[%s] cannot read affinity (%s)\n", role, std::strerror(errno));
+        return;
+    }
+    const int actual = sched_getcpu();
+    if (actual < 0) {
+        std::perror("sched_getcpu");
+        return;
+    }
+    if (CPU_COUNT(&mask) != 1 || !CPU_ISSET(cpu, &mask) || actual != cpu) {
+        std::fprintf(stderr, "[%s] affinity mismatch, requested CPU %d, observed %d\n",
+                     role, cpu, actual);
+        return;
+    }
+    std::fprintf(stderr, "[%s] verified CPU %d\n", role, actual);
+#endif
 }
 
 // -------------------------------------------------------
@@ -60,7 +108,8 @@ std::atomic<bool> shutdown_requested{false};
 static std::string g_data_path;
 
 
-void producer_fn() {
+void producer_fn(int cpu) {
+    pin_worker("producer", cpu);
     std::ifstream file(g_data_path);
     bool use_synthetic = false;
 
@@ -114,7 +163,8 @@ void producer_fn() {
 
 
 
-void engine_fn() {
+void engine_fn(int cpu) {
+    pin_worker("engine", cpu);
     // The book borrows order addresses and must be destroyed before the slab.
     SlabAllocator<Order, ORDER_CAPACITY> order_pool;
     PooledOrderBook<ORDER_CAPACITY> book(order_pool);
@@ -173,12 +223,12 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    const auto cpus = select_worker_cpus();
     if (grpc_mode) {
         std::cout << "Order book engine — M6 (gRPC gateway)\n";
         std::cout << "sizeof(Order) = " << sizeof(Order) << " bytes\n\n";
 
-        std::thread engine(engine_fn);
-        pin_thread(engine, 1);
+        std::thread engine(engine_fn, cpus.engine);
 
         // run gRPC server in separate thread
         std::thread grpc_thread([&](){
@@ -209,11 +259,8 @@ int main(int argc, char* argv[]) {
 
         auto t_start = std::chrono::high_resolution_clock::now();
 
-        std::thread producer(producer_fn);
-        std::thread engine(engine_fn);
-
-        pin_thread(producer, 0);
-        pin_thread(engine,   1);
+        std::thread producer(producer_fn, cpus.producer);
+        std::thread engine(engine_fn, cpus.engine);
 
         producer.join();
         engine.join();

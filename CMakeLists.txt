@@ -76,3 +76,11 @@ enable_testing()
 add_test(NAME OrderBookTests  COMMAND test_order_book)
 add_test(NAME SPSCTests       COMMAND test_spsc)
 add_test(NAME AllocatorTests  COMMAND test_allocator)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME WorkerAffinityTests
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_affinity.py $<TARGET_FILE:engine>)
+    endif()
+endif()

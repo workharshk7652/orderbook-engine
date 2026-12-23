@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow. Append verified results and engineering decisions to [DEVELOPMENT.md](DEVELOPMENT.md) after each completed submodule.
 
-**Next up is 3.2, cache locality and CPU affinity.** Await the next command. Module 3 is in progress. All entries from 3.2 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 3.3, gRPC ingress and backpressure.** Await the next command. Module 3 is in progress. All entries from 3.3 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -18,7 +18,7 @@ The engine, benchmark and three test executables built. All 3 CTest targets pass
 
 ### Architecture
 
-- src/main.cpp runs the matching thread and requests CPU affinity. Synthetic or historical input and the alternative gRPC path feed OrderEvent values through include/order_queue.hpp and include/spsc_queue.hpp, a ring with acquire/release publication and separate aligned counters.
+- src/main.cpp runs the matching thread and verifies Linux worker affinity at startup. Synthetic or historical input and the alternative gRPC path feed OrderEvent values through include/order_queue.hpp and include/spsc_queue.hpp, a ring with acquire/release publication and separate aligned counters.
 - include/order.hpp defines a 64-byte aligned Order. include/order_book.hpp holds ordered bid and ask maps with intrusive doubly linked FIFO lists. A hash index maps active IDs to order pointers and price-level iterators. Matching has a single owner. Queue progress guarantees require separate verification.
 - include/slab_allocator.hpp provides an mmap-backed pool with an intrusive free list. src/grpc_gateway.cpp implements the RPCs in proto/order.proto.
 - include/fix_parser.hpp contains LobsterParser for LOBSTER CSV. It currently admits event types 1–3 and provides no FIX protocol support. simulator/market_sim.py generates synthetic data and simulator/feed_engine.py feeds the engine.
@@ -181,9 +181,18 @@ g++ -std=c++20 -O1 -g -fsanitize=thread -fno-omit-frame-pointer -no-pie -Iinclud
 timeout 45 /tmp/test_spsc_tsan
 ```
 
+### 3.2. Cache locality and CPU affinity — complete
+
+On this WSL2 guest, `lscpu -e=CPU,CORE,SOCKET,ONLINE` reported 16 logical CPUs across eight cores. CPUs 0 and 1 share a core. The old parent-side pinning also changed worker masks to 0 and 1 when launched under `taskset -c 4,6`. Linux workers now pin themselves before input or slab construction. The producer takes the first allowed CPU. The engine prefers a different sysfs thread sibling group, falling back to another allowed CPU or sharing the only one. RPC mode pins only the engine. Errors are nonfatal. A verified message requires a successful set, singleton mask readback and matching sched_getcpu() sample.
+
+Independent checks of live worker masks and /proc task processor fields gave 0/2 for mask 0–15, 4/6 for 4,6, 4/5 for siblings 4,5 and 7/7 for CPU 7 alone. These are guest CPU observations. Host placement and cache residency remain unverified. The fixed cpu_set_t mask can fail on very large systems.
+
+**Cache and waits.** Linux sysfs reported 64-byte L1 data cache lines. `gdb -q -batch -ex 'ptype /o order_queue.events_' ./build-debug/engine` showed head and tail offsets 2,621,440 and 2,621,504. Separate lines avoid counter-to-counter false sharing here. Both threads still read the other counter. Adjacent 40-byte payloads can share lines. The producer yields on a full ring, holding the submission mutex in RPC mode. The consumer busy-polls when empty, consuming CPU and competing with the producer on shared cores. Keep the existing layout and wait policy pending controlled measurements in Module 7.
+
+All baseline Debug commands passed 4/4 CTest targets (66 GoogleTest cases and 3 Python integration cases). `python3 tests/test_affinity.py ./build-debug/engine -v` verified placement with restricted masks and a matching pair. CTest registers the integration suite on Linux when Python 3 is available. Synthetic replay processed 100,000 events and 50,000 trades on CPUs 0 and 2. No benchmark or sanitizer run.
+
 ### Remaining concurrency work
 
-- **3.2** Review alignment, false sharing and spin waits. Check affinity return values and actual CPU placement.
 - **3.3** Choose the simplest safe sequencing path for concurrent gRPC calls. Enforce queue ownership and define bounded backpressure. Test concurrent producers and saturation.
 - **3.4** Return actual engine outcomes for accepted, rejected, resting, partially filled, fully filled, cancelled and expired orders. Test RPC results through processing beyond enqueue.
 - **3.5** Drain queues, stop threads and release shared resources in order. Verify exact concurrent sequences and shutdown under load, and run TSan.

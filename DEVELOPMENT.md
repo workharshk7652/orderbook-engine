@@ -217,3 +217,19 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** All 66 Debug cases passed. Across 50 Release repetitions the concurrent test checked 5 million events. All 11 SPSC cases passed one TSan run. The 64-bit counters were lock-free on this x86-64 build.
 
 **Limitations** Occupancy remains approximate. TSan startup encountered intermittent mapping failures. Blocking submission, RPC sequencing and shutdown require separate validation.
+
+## 3.2. Cache locality and CPU affinity
+
+**Objective** Pin workers within the launch mask and verify actual placement before processing.
+
+**Previous implementation** Main requested CPUs 0 and 1 after starting the threads. Those CPUs share a guest core here, and pinning overrode a restricted 4,6 launch mask.
+
+**Solution** Select from the inherited Linux mask using sysfs sibling groups. Each worker pins itself and checks its effective mask and current CPU. Fall back to sharing a core when necessary.
+
+**Technical takeaway** Separate 64-byte lines prevent the two queue counters from sharing a line on this target. The threads still exchange counter updates. Busy polling spends CPU while idle and yielding on full queues can delay publication.
+
+**Example** With CPUs 0, 1 and 2 available, the producer uses 0 and the engine uses 2 because 0 and 1 are siblings.
+
+**Results** Verified live placement under four masks, including single-CPU fallback. All 66 GoogleTest and 3 Python integration cases passed. Synthetic replay produced 50,000 trades from 100,000 events.
+
+**Limitations** WSL2 exposes guest topology. Startup samples cannot establish host scheduling, cache miss rates or a latency improvement.
