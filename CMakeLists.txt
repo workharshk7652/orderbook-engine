@@ -84,7 +84,11 @@ target_link_libraries(test_lobster_parser GTest::GTest GTest::Main Threads::Thre
 add_executable(test_historical_book tests/test_historical_book.cpp)
 target_link_libraries(test_historical_book GTest::GTest GTest::Main Threads::Threads)
 
+add_executable(test_reference_matcher tests/test_reference_matcher.cpp)
+target_link_libraries(test_reference_matcher GTest::GTest GTest::Main Threads::Threads)
+
 enable_testing()
+add_test(NAME ReferenceMatcherTests COMMAND test_reference_matcher)
 add_test(NAME HistoricalBookTests COMMAND test_historical_book)
 add_test(NAME LobsterParserTests COMMAND test_lobster_parser)
 add_test(NAME GrpcGatewayTests COMMAND test_grpc_gateway)

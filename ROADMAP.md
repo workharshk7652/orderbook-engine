@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow. Append verified results and engineering decisions to [DEVELOPMENT.md](DEVELOPMENT.md) after each completed submodule.
 
-**Next up is 5.1, independent reference matcher.** Await the next command. All entries from 5.1 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 5.2, randomized differential testing.** Await the next command. All entries from 5.2 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -279,7 +279,19 @@ All baseline Debug commands passed 9/9 targets and 114 cases including 10 simula
 
 ## 5. Correctness validation
 
-- **5.1** Build an independent, simple reference matcher using the documented policies.
+### 5.1. Independent reference matcher — complete
+
+tests/reference_matcher.hpp uses only the shared order and result types. A vector owns resting terms and remainders in arrival order. Each fill scans for the best eligible price and retains the first equal candidate. Level queries rebuild 64-bit totals. An optional order count limit models resting capacity without the production slab. Direct cancellations and amendments follow Module 1 policies.
+
+The baseline Debug commands passed 10/10 CTest targets and 124 cases. `./build-debug/test_reference_matcher` passed ten hand-calculated cases covering both sweep directions, out-of-order timestamps, market expiry, validation and symbol binding, reductions, priority loss, crossing amendments, capacity and wide totals. The direct production book suite passed 44/44. Separate focused sanitizer builds used the following commands with SAN set to address and undefined in turn.
+
+```sh
+g++ -std=c++20 -Wall -Wextra -Wpedantic -g -O1 -fno-omit-frame-pointer -fsanitize=$SAN -fno-sanitize-recover=all -Iinclude tests/test_reference_matcher.cpp -lgtest_main -lgtest -pthread -o /tmp/reference51_$SAN
+/tmp/reference51_$SAN
+```
+
+Both passed 10/10 without diagnostics after rerunning ASan outside sandbox tracing for LeakSanitizer. The reference model is single-threaded and intended for small test cases. No benchmark or randomized production comparison in this step.
+
 - **5.2** Compare trades, remaining orders, levels and quantities after seeded randomized events. Preserve reproducible failing sequences.
 - **5.3** Stress cancellation, amendments, duplicates, extreme quantities, empty books, partial fills, exhaustion and sustained reuse.
 - **5.4** Run ASan, UBSan and TSan in appropriate separate builds. Record commands, test counts, seeds, findings and limitations. Clean runs cannot prove correctness.

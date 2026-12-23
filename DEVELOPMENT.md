@@ -345,3 +345,19 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** 114 tests passed. With seed 44 and n=100,000, fixed mode produced 100,000 events and Poisson mode 100,120. C++ replay verified all 59,432 cancellations across both workloads.
 
 **Limitations** The simulator assumes sufficient matching capacity and no external orders. Mix probabilities are conditional. The synthetic parameters have no empirical calibration.
+
+## 5.1. Independent reference matcher
+
+**Objective** Provide a simple expected result for testing matching policies.
+
+**Previous implementation** Hand-written production tests covered individual scenarios. No separate matcher could compute expected fills and resting state for arbitrary sequences.
+
+**Solution** Store orders by arrival in a vector. Scan for the best crossing price on each fill, keeping the first tie. Rebuild level totals on demand. Share input and result types while keeping storage, validation and matching independent.
+
+**Technical takeaway** With N resting orders and K fills, scanning and erasing cost O(N(K + 1)) in the worst case. The slower model avoids relying on production FIFO links, index iterators or pool lifetimes.
+
+**Example** Two asks at 101 arrive with timestamps 50 and 10. The first arrival fills first despite its larger timestamp.
+
+**Results** All 124 cases passed. Ten reference cases also passed separate ASan and UBSan builds.
+
+**Limitations** Hand-calculated examples cannot establish equivalence. Seeded differential testing follows in 5.2.
