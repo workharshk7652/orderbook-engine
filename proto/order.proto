@@ -30,13 +30,15 @@ message TradeResult {
 }
 
 // -------------------------------------------------------
-// ACCEPTED acknowledges queue admission only. A stream returns QUEUE_FULL
-// with the rejected order ID and stays open. Neither status reports execution.
-// -------------------------------------------------------
+// RESTING, PARTIALLY_FILLED, FILLED, CANCELLED, EXPIRED or REJECTED.
+// QUEUE_FULL is a streaming admission failure and never reaches the engine.
 message OrderResponse {
     uint64              order_id = 1;
     string              status   = 2;
-    repeated TradeResult trades  = 3;  // 0 or more fills
+    repeated TradeResult trades  = 3;
+    bool accepted = 4;             // The engine accepted this request.
+    uint32 remaining_quantity = 5; // Resting or expired quantity, zero otherwise.
+    string rejection_reason = 6;
 }
 
 // -------------------------------------------------------
@@ -48,7 +50,7 @@ service OrderBookService {
     // A full queue returns RESOURCE_EXHAUSTED without submitting the order.
     rpc PlaceOrder (OrderRequest) returns (OrderResponse);
 
-    // Each request receives its own admission result in stream order.
+    // Each request receives its own result in stream order.
     rpc StreamOrders (stream OrderRequest)
         returns (stream OrderResponse);
 }

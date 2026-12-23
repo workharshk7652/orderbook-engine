@@ -158,20 +158,20 @@ TEST(SPSC, OrderQueueAcceptsBeyondPoolCapacity) {
         queue->submit(event);
         auto item = queue->pop();
         ASSERT_TRUE(item);
-        ASSERT_EQ(item->id, event.id);
+        ASSERT_EQ(item->event.id, event.id);
     }
     event.id = ORDER_CAPACITY + 1;
     queue->submit(event);
     auto next = queue->pop();
     ASSERT_TRUE(next);
-    EXPECT_EQ(next->id, event.id);
+    EXPECT_EQ(next->event.id, event.id);
     EXPECT_TRUE(queue->empty());
     for (auto type : {OrderType::CANCEL, OrderType::MARKET}) {
         event.type = type;
         queue->submit(event);
         auto item = queue->pop();
         ASSERT_TRUE(item);
-        EXPECT_EQ(item->type, type);
+        EXPECT_EQ(item->event.type, type);
     }
 }
 

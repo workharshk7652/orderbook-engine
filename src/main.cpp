@@ -177,8 +177,11 @@ void engine_fn(int cpu) {
         auto item = order_queue.pop();
 
         if (item.has_value()) {
-            if (book.add_event(*item, fills)) trades += fills.size();
-            else ++exhausted;
+            auto outcome = book.process_event(item->event, fills);
+            trades += fills.size();
+            if (outcome.reason == RejectReason::POOL_EXHAUSTED) ++exhausted;
+            if (item->reply)
+                item->reply->set_value({outcome, std::move(fills)});
             processed++;
         } else {
             if (shutdown_requested.load(std::memory_order_acquire)

@@ -12,7 +12,8 @@ class OrderBookServiceImpl final : public orderbook::OrderBookService::Service {
     std::mutex submit_mutex_;
     std::optional<std::string> symbol_;
 
-    grpc::Status submit(const orderbook::OrderRequest& request);
+    grpc::Status process(grpc::ServerContext& context, const orderbook::OrderRequest& request,
+                         orderbook::OrderResponse& response);
 
 public:
     explicit OrderBookServiceImpl(OrderQueue& queue) : queue_(queue) {}

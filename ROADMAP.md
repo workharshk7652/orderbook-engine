@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow. Append verified results and engineering decisions to [DEVELOPMENT.md](DEVELOPMENT.md) after each completed submodule.
 
-**Next up is 3.4, engine outcomes and RPC responses.** Await the next command. Module 3 is in progress. All entries from 3.4 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 3.5, shutdown and concurrency validation.** Await the next command. Module 3 is in progress. All entries from 3.5 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -199,9 +199,18 @@ When the 65,536-event ring is full, PlaceOrder returns RESOURCE_EXHAUSTED. Strea
 
 The engine and in-process tests link the same gateway library. All four cases passed 20/20 Debug repetitions with `timeout 60 ./build-debug/test_grpc_gateway --gtest_repeat=20`. Each run checked 256 submissions across two unary and two streaming clients, per-client ordering, shared symbol enforcement, saturation and recovery, and eight unary calls racing for one slot (one accepted, seven rejected). Baseline commands passed 5/5 CTest targets, 70 GoogleTest and 3 Python cases. Synthetic replay processed 100,000 events and produced 50,000 trades. No network latency, sanitizer or shutdown-under-load run.
 
+### 3.4. Engine outcomes and RPC responses — complete
+
+CMake now requires protoc and grpc_cpp_plugin and generates bindings from proto/order.proto in the build directory. Existing field numbers are unchanged. Regenerate clients for accepted, remaining_quantity and rejection_reason. Clients checking for the old ACCEPTED status must use the acceptance flag and lifecycle status instead.
+
+The engine calls process_event and returns an OrderOutcome and ordered trades for each RPC. The response reflects the requesting event at processing time. RESTING and PARTIALLY_FILLED report outstanding limit quantity. FILLED and CANCELLED report zero. EXPIRED reports an unexecuted market remainder, including any preceding fills in trades. These five outcomes have accepted=true. REJECTED has accepted=false and a reason including DUPLICATE_ID, UNKNOWN_ID or POOL_EXHAUSTED. Invalid side and type strings are rejected before publication. Symbol mismatch and queue overload retain the 3.3 transport behavior.
+
+The queue moves an event and optional promise together. Each handler releases the submission lock before waiting on its own future, even for identical order IDs. A synchronous stream processes one request at a time. Cancellation stops the wait but cannot retract an enqueued order. Callers can miss a result on disconnect. RPCs allocate completion state and take ownership of fill storage. Replay has no promise and reuses its trade buffer. GDB showed 3 MiB of ring payload (65,536 × 48 bytes). The earlier ring and allocation observations apply to their original measurement boundaries.
+
+The baseline Debug commands passed all 5 CTest targets (76 GoogleTest and 3 Python cases). All ten in-process gateway tests passed 20/20 repetitions with `timeout 90 ./build-debug/test_grpc_gateway --gtest_repeat=20`. Coverage includes actual matching through a pooled consumer, duplicate request correlation, saturation, expiry with and without fills, invalid input, full-pool rejection and recovery, cancellation and disconnect after admission. The 2.1 replay processed 500,002 events and produced 250,001 trades. No sanitizer, network latency or shutdown-under-load run.
+
 ### Remaining concurrency work
 
-- **3.4** Return actual engine outcomes for accepted, rejected, resting, partially filled, fully filled, cancelled and expired orders. Test RPC results through processing beyond enqueue.
 - **3.5** Drain queues, stop threads and release shared resources in order. Verify exact concurrent sequences and shutdown under load, and run TSan.
 
 ## 4. Historical data and simulation
@@ -254,8 +263,8 @@ Update this register with evidence as work progresses.
 
 | Current issue | Target |
 |---|---|
-| RPC acknowledgements omit engine capacity failures and shutdown coordination remains incomplete | 3.4–3.5 |
-| Empty trade vector conflates rejection and acceptance without fills. is_filled() cannot distinguish exact reductions from executions | 3.4 |
+| Shutdown must stop admission, drain the queue and resolve pending RPCs | 3.5 |
+| Legacy trade-only APIs and is_filled() still lack lifecycle detail. Use process_event for outcomes | 5.2 |
 | Misleading parser name and incomplete historical event semantics | 4.1–4.3 |
 | Differential and stress coverage incomplete | 5 |
 | Existing benchmark methodology unverified | 6–7 |

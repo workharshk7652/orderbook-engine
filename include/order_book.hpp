@@ -2,6 +2,7 @@
 #pragma once
 
 #include "order.hpp"
+#include "order_result.hpp"
 #include "slab_allocator.hpp"
 
 #include <map>
@@ -12,14 +13,6 @@
 #include <iostream>
 #include <algorithm>
 #include <iterator>
-
-struct Trade {
-    uint64_t buy_order_id;
-    uint64_t sell_order_id;
-    int64_t price;
-    uint32_t quantity;
-    uint64_t timestamp;
-};
 
 struct PriceLevel {
     int64_t price = 0;
@@ -84,33 +77,39 @@ public:
 
     // Replace the previous output, retaining capacity. False means slab exhaustion.
     bool add_event(const OrderEvent& event, std::vector<Trade>& trades) requires (Capacity > 0) {
+        return process_event(event, trades).reason != RejectReason::POOL_EXHAUSTED;
+    }
+
+    OrderOutcome process_event(const OrderEvent& event, std::vector<Trade>& trades)
+        requires (Capacity > 0) {
         Order incoming = event.to_order();
         return process(&incoming, trades);
     }
 
 private:
-    bool process(Order* o, std::vector<Trade>& trades) {
+    OrderOutcome process(Order* o, std::vector<Trade>& trades) {
         trades.clear();
-        if (!o || (symbol_id && o->symbol_id != *symbol_id)) return true;
+        if (!o) return {OrderStatus::REJECTED, 0, RejectReason::INVALID_ORDER};
+        if (symbol_id && o->symbol_id != *symbol_id)
+            return {OrderStatus::REJECTED, 0, RejectReason::SYMBOL_MISMATCH};
 
-        if(o->type == OrderType::CANCEL) {
-            cancel_order(o->id);
-            return true;
+        if (o->type == OrderType::CANCEL) {
+            if (!cancel_order(o->id))
+                return {OrderStatus::REJECTED, 0, RejectReason::UNKNOWN_ID};
+            return {OrderStatus::CANCELLED};
         }
 
         const bool is_limit = o->type == OrderType::LIMIT;
         if (!is_limit && o->type != OrderType::MARKET)
-            return true;
-
+            return {OrderStatus::REJECTED, 0, RejectReason::INVALID_TYPE};
         if (o->side != Side::BUY && o->side != Side::SELL)
-            return true;
-
-        if ((is_limit && o->price <= 0) || o->quantity == 0 ||
-            o->remaining_qty != o->quantity)
-            return true;
-
+            return {OrderStatus::REJECTED, 0, RejectReason::INVALID_SIDE};
+        if (is_limit && o->price <= 0)
+            return {OrderStatus::REJECTED, 0, RejectReason::INVALID_PRICE};
+        if (o->quantity == 0 || o->remaining_qty != o->quantity)
+            return {OrderStatus::REJECTED, 0, RejectReason::INVALID_QUANTITY};
         if (order_map.contains(o->id))
-            return true;
+            return {OrderStatus::REJECTED, 0, RejectReason::DUPLICATE_ID};
 
         if (!symbol_id) symbol_id = o->symbol_id;
         match(o, trades);
@@ -118,7 +117,8 @@ private:
         if (is_limit && !o->is_filled()) {
             if constexpr (Capacity > 0) {
                 // A sweep with a residual has already freed at least one resting slot.
-                if (pool_->full()) return false;
+                if (pool_->full())
+                    return {OrderStatus::REJECTED, 0, RejectReason::POOL_EXHAUSTED};
             }
             auto& levels = (o->side == Side::BUY) ? bid_levels : ask_levels;
 
@@ -136,7 +136,10 @@ private:
             }
         }
 
-        return true;
+        if (o->is_filled()) return {OrderStatus::FILLED};
+        if (!is_limit) return {OrderStatus::EXPIRED, o->remaining_qty};
+        return {trades.empty() ? OrderStatus::RESTING : OrderStatus::PARTIALLY_FILLED,
+                o->remaining_qty};
     }
 
 public:
@@ -190,7 +193,7 @@ public:
             o->quantity = o->remaining_qty = quantity;
             o->timestamp = timestamp;
             std::vector<Trade> trades;
-            if (!process(o, trades)) return std::nullopt;
+            if (process(o, trades).status == OrderStatus::REJECTED) return std::nullopt;
             return trades;
         }
 

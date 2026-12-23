@@ -249,3 +249,19 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** All four in-process tests passed 20 repetitions, including 5,120 mixed unary and streaming submissions. The full suite passed 70 GoogleTest and 3 Python cases.
 
 **Limitations** ACCEPTED means enqueued. Engine results, disconnect ambiguity and coordinated shutdown remain separate concerns. In-process tests exclude network transport costs.
+
+## 3.4. Return engine outcomes to RPC clients
+
+**Objective** Report the result of each submitted event and its trades to the correct caller.
+
+**Previous implementation** ACCEPTED only confirmed enqueue. A duplicate ID or exhausted resting pool could still cause rejection. An empty trade vector gave no explanation.
+
+**Solution** Return a typed outcome from matching and send fills through a per-request promise. Unary and streaming handlers release the publication lock before waiting. The response separates acceptance, lifecycle status, remaining quantity and rejection reason.
+
+**Technical takeaway** A completion belongs to a submission, since simultaneous requests can share an order ID. Moving the promise through the ring avoids borrowing handler memory. Each RPC adds completion storage and serializing K fills takes O(K) work.
+
+**Example** A market sell for 25 against two bids of 10 returns accepted=true, EXPIRED, two fills and 5 unexecuted units.
+
+**Results** All 79 cases passed. Ten gateway tests passed 20 repetitions against a pooled consumer. Replay processed 500,002 events and produced 250,001 trades.
+
+**Limitations** A disconnect after enqueue can leave a caller uncertain about execution. Streams wait for each result in turn. Coordinated shutdown and network performance remain unverified.

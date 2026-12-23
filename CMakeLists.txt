@@ -9,7 +9,6 @@ set(CMAKE_CXX_FLAGS_DEBUG "-g -O0")
 set(CMAKE_CXX_FLAGS_TSAN "-g -O1 -fsanitize=thread")
 
 include_directories(include)
-include_directories(proto)   # generated protobuf headers
 
 find_package(Threads REQUIRED)
 
@@ -23,13 +22,19 @@ include_directories(
     ${PROTOBUF_INCLUDE_DIRS}
 )
 
-# ---- generated protobuf + gRPC sources ----
-set(PROTO_SRCS
-    proto/order.pb.cc
-    proto/order.grpc.pb.cc
+find_program(PROTOC protoc REQUIRED)
+find_program(GRPC_CPP_PLUGIN grpc_cpp_plugin REQUIRED)
+set(PROTO_SRCS order.pb.cc order.grpc.pb.cc)
+add_custom_command(
+    OUTPUT ${PROTO_SRCS} order.pb.h order.grpc.pb.h
+    COMMAND ${PROTOC} --cpp_out=. --grpc_out=. --plugin=protoc-gen-grpc=${GRPC_CPP_PLUGIN}
+            -I ${CMAKE_CURRENT_SOURCE_DIR}/proto ${CMAKE_CURRENT_SOURCE_DIR}/proto/order.proto
+    DEPENDS proto/order.proto
+    VERBATIM
 )
 
 add_library(grpc_gateway STATIC src/grpc_gateway.cpp ${PROTO_SRCS})
+target_include_directories(grpc_gateway PUBLIC ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(grpc_gateway PUBLIC
     Threads::Threads
     ${GRPC_LIBRARIES}
