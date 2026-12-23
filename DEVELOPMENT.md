@@ -479,3 +479,17 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** Median drain cost was 80.31, 135.69 and 495.34 ns/cancel for starting sizes of 1,024, 8,192 and 65,536 orders. All 140 Debug cases passed.
 
 **Limitations** These aggregate averages describe shrinking one-sided books and one cancellation order on WSL2. They do not provide individual tail latency.
+
+## 7.5. Measure instrumented CSV replay
+
+**Objective** Measure completion throughput and submission-to-match latency on a realistic mixed workload.
+
+**Previous implementation** The timing smoke test alternated crossing orders. Component benchmarks isolated queue, allocator, parser and cancellation costs.
+
+**Solution** Reuse the replay metrics on five pinned Release runs of the same seeded workload. Check event counts, rejections and fills separately.
+
+**Technical takeaway** Backpressure and queue residence dominate submit-to-match latency under unpaced replay. Short matching service time can coexist with a substantial queue delay.
+
+**Results** Median throughput was 3.30 million events/s. Median run p99 was 26.06 ms from submission to match and 511 ns in matching service. Each run processed 101,000 events with 40,776 fills and zero measured rejections. All 140 Debug cases passed.
+
+**Limitations** Per-event latency starts after parsing and includes clock overhead. Results cover one synthetic workload and WSL2 host.

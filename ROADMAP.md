@@ -2,7 +2,7 @@
 
 Personal portfolio project for HFT, quant developer and C++ systems interviews. Preserve working functionality and prioritize correctness, simplicity, measurable performance and interview relevance. Fix confirmed memory safety, race and matching bugs. Avoid production feature expansion, unnecessary abstractions, exhaustive edge cases and large refactors. Follow [AGENTS.md](AGENTS.md) and update [DEVELOPMENT.md](DEVELOPMENT.md) after each submodule.
 
-**Next up is Module 7.5, end-to-end benchmarks.** Await the next command. Modules 7–8 are pending. Keep checks practical, reuse completed results and report significant blockers after limited investigation.
+**Next up is Module 8, portfolio documentation.** Await the next command. Module 8 is pending. Keep checks practical, reuse completed results and report significant blockers after limited investigation.
 
 ## 0. Reproducible baseline — complete
 
@@ -433,10 +433,31 @@ Same WSL2 host, GCC 12.4, -O2 and logical CPU 2 as 7.1. The installed Google Ben
 
 Each run value divides total drain time by the successful cancellation count. Book size decreases during a pass, so these are costs for draining from a specified starting size. Individual cancellation latency and the cause of the larger-book cost were outside this measurement. All nine cancellation-filtered cases and all 140 Debug cases passed.
 
-### Remaining benchmark
-- **7.5 End to end** Measure throughput and latency across the chosen engine path. Distinguish events, rejections and trades.
+### 7.5. End-to-end CSV replay — complete
 
-Record hardware, OS, compiler flags, commands, workload, seeds and sample counts. Use a few repeat runs, median and p99 where supported. Report variation, timing boundaries and WSL limitations. Avoid unsupported speedup claims.
+Run the existing Release engine on a fixed-count synthetic workload. Seed 44 with NumPy 1.26.4 generated 70,974 submissions and 30,026 deletions. The input SHA-256 is `406c4c609bd790cfcf2188eb096306ee81de4ed728240773e6fcbb3227f36bf4`. Each run processed all 101,000 events, skipped the header, and generated 40,776 fills. There were zero rejections in each timed window. A separate caller-owned book replay confirmed every cancellation's ID, side, price and remaining size, including 3,391 partially filled orders, and reproduced the total fills.
+
+```sh
+cmake --build build-release --target engine -j4
+python3 -B simulator/market_sim.py --n 101000 --seed 44 --arrivals fixed \
+    --buy-prob 0.50 --cancel-prob 0.30 --out /tmp/replay75.csv
+for run in 1 2 3 4 5; do
+    timeout 15s taskset -c 0,2 ./build-release/engine --metrics /tmp/replay75.csv
+done
+```
+
+Same Ryzen 7 5800H host under WSL2, GCC 12.4 and -O2 as 7.1. Workers reported CPU 0 for the producer and CPU 2 for matching. File replay is unpaced and backpressured. Completion throughput reflects parsing, publication and single-threaded matching running concurrently. After 1,000 warm-up completions, all 100,000 measured events had latency samples in each run. Per-event latency starts after parsing, at the first enqueue attempt. There is no network time.
+
+| Run | Million events/s | Submit to dequeue p50 / p99 (ms) | Matching service p50 / p99 (ns) | Submit to match p50 / p99 (ms) |
+|---|---:|---:|---:|---:|
+| 1 | 3.185 | 28.195 / 30.664 | 181 / 521 | 28.195 / 30.664 |
+| 2 | 3.156 | 30.149 / 32.106 | 190 / 511 | 30.149 / 32.106 |
+| 3 | 3.330 | 24.013 / 25.522 | 181 / 501 | 24.013 / 25.522 |
+| 4 | 3.397 | 24.082 / 25.226 | 180 / 491 | 24.082 / 25.226 |
+| 5 | 3.300 | 23.662 / 26.058 | 181 / 521 | 23.662 / 26.058 |
+| Median of runs | 3.300 | 24.082 / 26.058 | 181 / 511 | 24.082 / 26.058 |
+
+Latency was dominated by enqueue backpressure and queue residence. Back-to-back clock p50 was 50 ns in each run, which is material for the service measurements. All 140 Debug cases passed. The measurements describe this instrumented workload and host.
 
 ## 8. Portfolio documentation
 
