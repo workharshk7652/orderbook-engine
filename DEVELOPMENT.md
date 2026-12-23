@@ -409,3 +409,17 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** Debug, ASan with leak detection and UBSan each passed 138 cases. TSan passed 126 cases outside the gateway. ASan and UBSan agreed on all AAPL replay totals.
 
 **Limitations** Rebuilt transport libraries still produced an Abseil synchronization report. No project race was established. Gateway TSan validation remains incomplete.
+
+## 6. Instrument replay latency and throughput
+
+**Objective** Measure completed events and locate time spent before and during matching.
+
+**Previous implementation** Replay reported fills per second using one timer around the whole run.
+
+**Solution** Add opt-in monotonic timestamps around submission, dequeue and matching. Warm up on 1,000 completions and report percentiles over at most 100,000 samples.
+
+**Technical takeaway** Queue backpressure contributes to submission-to-match latency. One event can complete with zero, one or multiple fills. Clock reads add measurable overhead.
+
+**Results** All 140 Debug cases passed. Three Release runs each measured 199,000 completions with zero rejections. Back-to-back clock readings measured 50 ns at p50.
+
+**Limitations** The instrumented rate and latency describe an unpaced replay. Samples cover the start of the measured window. Instrumentation adds clock reads, sample writes and a timestamp to the queue payload.

@@ -5,6 +5,7 @@
 #include "spsc_queue.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <future>
 #include <memory>
 #include <thread>
@@ -14,6 +15,7 @@ constexpr size_t ORDER_CAPACITY = 500'000;
 struct QueuedOrder {
     OrderEvent event;
     std::unique_ptr<std::promise<ExecutionReport>> reply;
+    std::chrono::steady_clock::time_point submitted_at;
 };
 
 class OrderQueue {
@@ -26,13 +28,14 @@ public:
 
     // Both submission paths require a single producer or external serialization.
     bool try_submit(const OrderEvent& event,
-                    std::unique_ptr<std::promise<ExecutionReport>> reply = nullptr) {
+                    std::unique_ptr<std::promise<ExecutionReport>> reply = nullptr,
+                    std::chrono::steady_clock::time_point submitted_at = {}) {
         if (closed()) return false;
-        return events_.push({event, std::move(reply)});
+        return events_.push({event, std::move(reply), submitted_at});
     }
 
-    bool submit(const OrderEvent& event) {
-        while (!try_submit(event)) {
+    bool submit(const OrderEvent& event, std::chrono::steady_clock::time_point submitted_at = {}) {
+        while (!try_submit(event, nullptr, submitted_at)) {
             if (closed()) return false;
             std::this_thread::yield();
         }

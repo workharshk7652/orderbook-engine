@@ -2,7 +2,7 @@
 
 Personal portfolio project for HFT, quant developer and C++ systems interviews. Preserve working functionality and prioritize correctness, simplicity, measurable performance and interview relevance. Fix confirmed memory safety, race and matching bugs. Avoid production feature expansion, unnecessary abstractions, exhaustive edge cases and large refactors. Follow [AGENTS.md](AGENTS.md) and update [DEVELOPMENT.md](DEVELOPMENT.md) after each submodule.
 
-**Next up is Module 6, essential measurement and instrumentation.** Await the next command. Modules 6–8 are pending. Keep checks practical, reuse completed results and report significant blockers after limited investigation.
+**Next up is Module 7.1, parser benchmarks.** Await the next command. Modules 7–8 are pending. Keep checks practical, reuse completed results and report significant blockers after limited investigation.
 
 ## 0. Reproducible baseline — complete
 
@@ -338,9 +338,22 @@ Debug, ASan with leak detection and UBSan each passed 12/12 targets (138 cases).
 
 TSan passed all 11 non-gateway targets (126 cases). The separate concurrent RPC test passed its assertions but exited 66 with 101 warnings using system libraries, including epoll and protobuf ReadTag. With temporary TSan builds of gRPC 1.51.1, protobuf 3.21.12 and Abseil 20220623.1 selected via LD_LIBRARY_PATH, the gateway suite stopped on the first report in Abseil Waiter::Post versus LowLevelAlloc during thread setup. GCC also warned about unsupported atomic fences. No project race was confirmed. Gateway race safety remains unresolved. No suppressions or production changes. Rebuilding dependencies is outside routine validation.
 
-## 6. Essential measurement and instrumentation
+## 6. Essential measurement and instrumentation — complete
 
-Explain timing boundaries, throughput and latency briefly. Use a monotonic clock, measure instrumentation overhead and count completed work. Separate warm-up from timed Release runs. State what each measurement includes and how load is generated.
+Simulated CSV replay supports `--metrics`. All events update the book, including the first 1,000 completions used for warm-up. Events per second divides subsequent completions, including reported rejections, by monotonic wall time from the last warm-up completion to the last measured completion. File reading, parsing and queue backpressure can limit that rate. Legacy trades per second uses the whole replay and counts fills.
+
+Latency samples cover the first 100,000 post-warm-up events. Submission to dequeue includes enqueue retries and queue residence. Matching service runs from after dequeue to return from the matcher. Submission to match combines those intervals and excludes parsing and network time. The producer submits as fast as the bounded queue accepts work. These latencies describe that load. The report uses nearest-rank p50 and includes p99 for at least 100 samples. Storage is bounded and sorting happens after joining the workers. The queue entry carries one additional timestamp, including in normal runs.
+
+```sh
+python3 -c 'print("1,1,1,10,100,1\n2,1,2,10,100,-1\n"*100000, end="")' > /tmp/replay-module6.csv
+cmake --build build-release --target engine -j4
+./build-release/engine --metrics /tmp/replay-module6.csv
+ctest --test-dir build-debug --output-on-failure
+```
+
+Three Release smoke runs on a Ryzen 7 5800H under WSL2 with GCC 12.4, -O2 and worker CPUs 0 and 2 each processed 200,000 events and generated 100,000 fills. The 199,000 timed completions per run included zero rejections. Measured throughput ranged from 3.46 to 3.90 million events/s. Matching service p50 ranged from 110 to 160 ns. For 10,000 back-to-back clock pairs per run, the elapsed interval was 50 ns at p50 and 51 ns at p99. This measures the clock interval and excludes the broader sampling and queue footprint costs. No clock correction was subtracted. These smoke results are workload-specific. Module 7 covers systematic benchmarking.
+
+All 12 Debug CTest targets passed (140 cases). The two added replay cases verify post-warm-up counts including a rejection and output for a run with zero completions.
 
 ## 7. Focused benchmarks
 

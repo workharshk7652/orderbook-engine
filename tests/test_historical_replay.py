@@ -31,6 +31,28 @@ class HistoricalReplay(unittest.TestCase):
         )
         self.assertIn("Total trades:  1\n", simulation.stdout)
 
+    def test_simulated_metrics_count_completions_after_warmup(self):
+        rows = ("1,1,1,10,100,1\n2,1,2,10,100,-1\n" * 500 +
+                "3,1,1,10,100,1\n4,1,1,10,100,-1\nmalformed\n")
+        result = subprocess.run(
+            [engine, "--metrics", "/dev/stdin"], input=rows, text=True,
+            capture_output=True, check=True, timeout=10,
+        )
+        self.assertIn("processed=1002", result.stdout)
+        self.assertIn("Total trades:  500", result.stdout)
+        self.assertIn("replay_metrics warmup=1000 completed=2 rejected=1", result.stdout)
+        for name in ("submission_to_dequeue", "matching_service", "submission_to_match"):
+            self.assertRegex(result.stdout, rf"{name} samples=2 p50_ns=\d+\n")
+
+    def test_short_replay_has_no_latency_samples(self):
+        result = subprocess.run(
+            [engine, "--metrics", "/dev/stdin"], input="", text=True,
+            capture_output=True, check=True, timeout=10,
+        )
+        self.assertIn("completed=0 rejected=0 elapsed_ns=0", result.stdout)
+        self.assertNotIn("events_per_sec", result.stdout)
+        self.assertNotIn("submission_to_match samples=", result.stdout)
+
     def compare(self, messages, snapshots):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "orderbook.csv"

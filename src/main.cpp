@@ -8,6 +8,7 @@
 #include "lobster_snapshot.hpp"
 #include "grpc_gateway.hpp" 
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -109,7 +110,69 @@ std::atomic<bool> shutdown_requested{false};
 static std::string g_data_path;
 
 
-void producer_fn(int cpu) {
+using ReplayClock = std::chrono::steady_clock;
+constexpr uint64_t replay_warmup = 1000;
+constexpr size_t replay_sample_limit = 100000;
+
+struct ReplayMetrics {
+    struct Sample {
+        int64_t queue_ns;
+        int64_t service_ns;
+        int64_t total_ns;
+    };
+
+    std::vector<Sample> samples;
+    uint64_t completed = 0;
+    uint64_t rejected = 0;
+    ReplayClock::time_point start;
+    ReplayClock::time_point end;
+};
+
+static int64_t elapsed_ns(ReplayClock::time_point start, ReplayClock::time_point end) {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count();
+}
+
+static void print_latency(const char* name, std::vector<int64_t>& values) {
+    std::sort(values.begin(), values.end());
+    // Nearest rank, with ranks starting at one.
+    const auto n = values.size();
+    std::cout << name << " samples=" << n << " p50_ns=" << values[(n + 1) / 2 - 1];
+    if (n >= 100) std::cout << " p99_ns=" << values[(99 * n + 99) / 100 - 1];
+    std::cout << '\n';
+}
+
+static void print_replay_metrics(const ReplayMetrics& metrics) {
+    const auto duration = metrics.completed ? elapsed_ns(metrics.start, metrics.end) : 0;
+    std::cout << "replay_metrics warmup=" << replay_warmup << " completed=" << metrics.completed
+              << " rejected=" << metrics.rejected << " elapsed_ns=" << duration;
+    if (duration > 0)
+        std::cout << " events_per_sec=" << metrics.completed * 1e9 / duration;
+    std::cout << '\n';
+
+    if (!metrics.samples.empty()) {
+        std::vector<int64_t> values;
+        values.reserve(metrics.samples.size());
+        for (auto sample : metrics.samples) values.push_back(sample.queue_ns);
+        print_latency("submission_to_dequeue", values);
+        values.clear();
+        for (auto sample : metrics.samples) values.push_back(sample.service_ns);
+        print_latency("matching_service", values);
+        values.clear();
+        for (auto sample : metrics.samples) values.push_back(sample.total_ns);
+        print_latency("submission_to_match", values);
+    }
+
+    std::vector<int64_t> clock_pairs;
+    clock_pairs.reserve(10000);
+    for (int i = 0; i < 10000; ++i) {
+        auto first = ReplayClock::now();
+        auto second = ReplayClock::now();
+        clock_pairs.push_back(elapsed_ns(first, second));
+    }
+    print_latency("back_to_back_clock", clock_pairs);
+}
+
+void producer_fn(int cpu, bool measure) {
     pin_worker("producer", cpu);
     std::ifstream file(g_data_path);
     bool use_synthetic = false;
@@ -136,7 +199,7 @@ void producer_fn(int cpu) {
                 .side = (i % 2 == 0) ? Side::BUY : Side::SELL,
                 .type = OrderType::LIMIT
             };
-            order_queue.submit(event);
+            order_queue.submit(event, measure ? ReplayClock::now() : ReplayClock::time_point{});
             sent++;
         }
     } else {
@@ -149,7 +212,7 @@ void producer_fn(int cpu) {
                 continue;
             }
 
-            order_queue.submit(*event);
+            order_queue.submit(*event, measure ? ReplayClock::now() : ReplayClock::time_point{});
             sent++;
         }
     }
@@ -161,7 +224,7 @@ void producer_fn(int cpu) {
 
 
 
-void engine_fn(int cpu) {
+void engine_fn(int cpu, ReplayMetrics* metrics) {
     pin_worker("engine", cpu);
     // The book borrows order addresses and must be destroyed before the slab.
     SlabAllocator<Order, ORDER_CAPACITY> order_pool;
@@ -175,7 +238,25 @@ void engine_fn(int cpu) {
         auto item = order_queue.pop();
 
         if (item.has_value()) {
+            const bool sample = metrics && processed >= replay_warmup &&
+                                metrics->samples.size() < replay_sample_limit;
+            const auto match_start = sample ? ReplayClock::now() : ReplayClock::time_point{};
             auto outcome = book.process_event(item->event, fills);
+            if (metrics && processed + 1 >= replay_warmup) {
+                auto match_end = ReplayClock::now();
+                if (processed + 1 == replay_warmup) {
+                    metrics->start = match_end;
+                } else {
+                    ++metrics->completed;
+                    if (outcome.status == OrderStatus::REJECTED) ++metrics->rejected;
+                    metrics->end = match_end;
+                    if (sample)
+                        metrics->samples.push_back({
+                            elapsed_ns(item->submitted_at, match_start),
+                            elapsed_ns(match_start, match_end),
+                            elapsed_ns(item->submitted_at, match_end)});
+                }
+            }
             trades += fills.size();
             if (outcome.reason == RejectReason::POOL_EXHAUSTED) ++exhausted;
             if (item->reply)
@@ -298,6 +379,7 @@ int main(int argc, char* argv[]) {
 
     // ---- mode detection ----
     bool grpc_mode = false;
+    bool measure = false;
     std::string data_path = "../data/lobster_data.csv";
 
     for (int i = 1; i < argc; i++) {
@@ -317,11 +399,17 @@ int main(int argc, char* argv[]) {
         }
         if (arg == "--grpc") {
             grpc_mode = true;
+        } else if (arg == "--metrics") {
+            measure = true;
         } else {
             data_path = arg;   // treat as file path
         }
     }
 
+    if (grpc_mode && measure) {
+        std::cerr << "--metrics is available for simulated replay only\n";
+        return 1;
+    }
     const auto cpus = select_worker_cpus();
     if (grpc_mode) {
         std::cout << "Order book engine — M6 (gRPC gateway)\n";
@@ -333,7 +421,7 @@ int main(int argc, char* argv[]) {
             std::cerr << "[grpc] server startup failed\n";
             return 1;
         }
-        std::thread engine(engine_fn, cpus.engine);
+        std::thread engine(engine_fn, cpus.engine, nullptr);
 
         while (!shutdown_requested.load(std::memory_order_acquire)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -356,15 +444,17 @@ int main(int argc, char* argv[]) {
         std::cout << "sizeof(Order)  = " << sizeof(Order) << " bytes\n";
         std::cout << "Data file:     " << g_data_path << "\n\n";
 
-        auto t_start = std::chrono::high_resolution_clock::now();
+        ReplayMetrics metrics;
+        if (measure) metrics.samples.reserve(replay_sample_limit);
+        auto t_start = ReplayClock::now();
 
-        std::thread producer(producer_fn, cpus.producer);
-        std::thread engine(engine_fn, cpus.engine);
+        std::thread producer(producer_fn, cpus.producer, measure);
+        std::thread engine(engine_fn, cpus.engine, measure ? &metrics : nullptr);
 
         producer.join();
         engine.join();
 
-        auto t_end = std::chrono::high_resolution_clock::now();
+        auto t_end = ReplayClock::now();
         auto us = std::chrono::duration_cast
                       <std::chrono::microseconds>(
                           t_end - t_start).count();
@@ -376,6 +466,7 @@ int main(int argc, char* argv[]) {
                       << (total_trades.load() * 1000000ULL / us)
                       << " trades/sec\n";
         }
+        if (measure) print_replay_metrics(metrics);
     }
 
     return 0;
