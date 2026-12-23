@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow. Append verified results and engineering decisions to [DEVELOPMENT.md](DEVELOPMENT.md) after each completed submodule.
 
-**Next up is 4.3, historical snapshot validation.** Await the next command. All entries from 4.3 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 4.4, simulation validation.** Await the next command. All entries from 4.4 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -236,7 +236,7 @@ Following the [LOBSTER message format](https://php.lobsterdata.com/info/DataStru
 
 getline owns the row buffer. Six string views borrow its characters during parsing. from_chars converts to independent scalar values, without a timestamp scratch buffer. The optional message owns no references. The simulation adapter copies types 1 and 3 into queue events. Other types and malformed rows still share the skipped count. Producer and engine totals use synchronized output after interleaving was observed.
 
-Baseline Debug commands passed 6/6 targets and 90 cases (7 parser, 44 book, 12 queue, 12 allocator, 12 gateway, 3 affinity). `./build-debug/test_lobster_parser` passed 7/7. A temporary field comparison with Python Decimal and int matched all 400,391 local AAPL rows. `./build-debug/engine data/AAPL*.csv` processed 362,141 submissions and deletions and skipped 38,250 other messages (3,260 partial cancellations, 23,658 visible and 11,332 hidden executions). Trades are simulated. A seed-41 simulator run processed 6,994 submissions and 3,006 deletions, skipping only the header. No sanitizer or performance measurement.
+Baseline Debug commands passed 6/6 targets and 90 cases (7 parser, 44 book, 12 queue, 12 allocator, 12 gateway, 3 affinity). `./build-debug/test_lobster_parser` passed 7/7. A temporary field comparison with Python Decimal and int matched all 400,391 local AAPL rows. `./build-debug/engine data/AAPL*message_10.csv` processed 362,141 submissions and deletions and skipped 38,250 other messages (3,260 partial cancellations, 23,658 visible and 11,332 hidden executions). Trades are simulated. A seed-41 simulator run processed 6,994 submissions and 3,006 deletions, skipping only the header. No sanitizer or performance measurement.
 
 ### 4.2. Historical reconstruction — complete
 
@@ -246,9 +246,22 @@ Recorded visible execution totals include missing IDs. Hidden executions and cro
 
 Baseline Debug commands passed 8/8 CTest targets and 99 cases. `./build-debug/test_historical_book` passed 7/7 and `python3 tests/test_historical_replay.py ./build-debug/engine -v` passed 2/2. All seven focused cases also passed with `g++ -std=c++20 -fsanitize=undefined -fno-sanitize-recover=undefined -Iinclude tests/test_historical_book.cpp -lgtest_main -lgtest -pthread -o /tmp/ubsan42 && /tmp/ubsan42`.
 
-`./build-debug/engine --historical data/AAPL*.csv` applied 380,678 updates including two deletion mismatches. There were 8,381 missing-ID events and 11,332 hidden executions, accounting for all 400,391 rows. The tape contained 23,658 visible executions for 1,845,964 shares. An independent temporary Python replay aggregated the 10,085 final orders and matched all 940 bid and 1,030 ask levels. No exchange snapshot comparison or benchmark yet.
+`./build-debug/engine --historical data/AAPL*message_10.csv` applied 380,678 updates including two deletion mismatches. There were 8,381 missing-ID events and 11,332 hidden executions, accounting for all 400,391 rows. The tape contained 23,658 visible executions for 1,845,964 shares. An independent temporary Python replay aggregated the 10,085 final orders and matched all 940 bid and 1,030 ask levels. No exchange snapshot comparison or benchmark yet.
 
-- **4.3** Compare reconstructable levels against corresponding LOBSTER snapshots. Explain discrepancies and count processed, skipped, rejected and unsupported events separately.
+### 4.3. Validate observed depth — complete
+
+Run `./build-debug/engine --historical data/AAPL*message_10.csv --snapshots data/AAPL*orderbook_10.csv` using the corresponding [LOBSTER ten-level sample](https://php.lobsterdata.com/info/DataSamples.php). All five non-time fields matched the local file in every row. Local timestamps differed from the archive on 400,340 rows by at most 5 microseconds. Both message files produced identical totals because replay uses file order. Use original timestamps for timing research. The CSV files stay outside Git. For other inputs, select the same symbol, session and depth. Row counts alone cannot prove pairing.
+
+Consume one [post-event snapshot](https://php.lobsterdata.com/info/DataStructure.php) per physical message. Reject malformed snapshots, changing depth or unequal file lengths. A malformed message consumes its snapshot but excludes it from comparison. Valid messages are compared even when the book stays unchanged. Processed means applied, skipped includes hidden trades, crosses and malformed input, rejected includes unknown IDs and invalid updates, and unsupported covers halt indicators.
+
+Compare displayed quantities at the same side and price independently of rank. Exclude empty padding from price counts. Report extra levels at padded ranks separately and ignore deeper levels. A fully exact row requires both sides to agree in price, rank and size through the supplied depth. Discrepancies are measurements and never overwrite reconstruction.
+
+The 400,391 rows comprised 380,678 processed, 11,332 skipped, 8,381 rejected and 0 unsupported. Across 8,007,820 populated side-level observations, 1,993,316 matched price and size (24.89%), 342,657 prices were missing, 515,540 reconstructed quantities were lower and 5,156,307 higher. Rank differed 7,332,121 times, overlapping those categories. No complete row matched.
+
+Row 1 had only one known level out of twenty. At row 630 the bid at 5849900 had 102 shares in both books. It left the top ten and reappeared at row 846 with 2 shares. No intervening message at that price was present, so reconstruction retained 102. Unobserved initial liquidity and stale orders limit what can be recovered from these messages alone.
+
+The baseline Debug commands passed 8/8 CTest targets and 104 cases. `python3 tests/test_historical_replay.py ./build-debug/engine -v` passed 7/7. A temporary independent Python replay reproduced the comparison totals. A separate C++ harness built with `-O1 -fsanitize=undefined -fno-sanitize-recover=undefined` processed all rows without diagnostics. No benchmark.
+
 - **4.4** Retain and validate geometric Brownian motion for mid-price, Ornstein–Uhlenbeck spreads and intraday arrival intensity. Distinguish fixed-count conditional sampling from unconditional Poisson arrivals. Track active orders for realistic cancellations. Reproduce configurable workload mixes with fixed seeds.
 
 ## 5. Correctness validation
@@ -296,6 +309,5 @@ Update this register with evidence as work progresses.
 |---|---|
 | Resolve gRPC and protobuf transport TSan reports with instrumented dependencies | 5.4 |
 | Legacy trade-only APIs and is_filled() still lack lifecycle detail. Use process_event for outcomes | 5.2 |
-| Validate observed depth against corresponding snapshots | 4.3 |
 | Differential and stress coverage incomplete | 5 |
 | Existing benchmark methodology unverified | 6–7 |

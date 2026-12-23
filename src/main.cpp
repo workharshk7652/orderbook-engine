@@ -5,6 +5,7 @@
 #include "slab_allocator.hpp"
 #include "lobster_parser.hpp"
 #include "historical_book.hpp"
+#include "lobster_snapshot.hpp"
 #include "grpc_gateway.hpp" 
 
 #include <cerrno>
@@ -198,18 +199,37 @@ void signal_handler(int) {
 }
 
 
-static int replay_historical(const std::string& path) {
+static int replay_historical(const std::string& path, const char* snapshot_path) {
     std::ifstream input(path);
     if (!input) {
         std::cerr << "Cannot open historical message file: " << path << '\n';
         return 1;
     }
 
+    std::ifstream snapshots;
+    if (snapshot_path) {
+        snapshots.open(snapshot_path);
+        if (!snapshots) {
+            std::cerr << "Cannot open historical snapshot file: " << snapshot_path << '\n';
+            return 1;
+        }
+    }
+    std::string snapshot_line;
+    std::vector<SnapshotRank> levels;
+    SnapshotComparison comparison;
+    uint64_t rows = 0;
     HistoricalBook book;
     uint64_t applied = 0, missing = 0, invalid = 0, malformed = 0, unsupported = 0;
     uint64_t executions = 0, executed_shares = 0, hidden = 0, crosses = 0, mismatches = 0;
     std::string line;
     while (!shutdown_requested.load() && std::getline(input, line)) {
+        // Consume one post-event snapshot per physical message, even for skipped rows.
+        ++rows;
+        if (snapshot_path && (!std::getline(snapshots, snapshot_line) ||
+                              !parse_snapshot(snapshot_line, levels))) {
+            std::cerr << "Missing or invalid snapshot at row " << rows << '\n';
+            return 1;
+        }
         auto msg = LobsterParser::parse_row(line);
         if (!msg) {
             ++malformed;
@@ -234,13 +254,24 @@ static int replay_historical(const std::string& path) {
                 break;
             case ReplayResult::UNSUPPORTED: ++unsupported; break;
         }
+        if (snapshot_path) comparison.compare(book, levels);
     }
     if (input.bad() || (input.fail() && !input.eof())) {
         std::cerr << "Error reading historical message file\n";
         return 1;
     }
 
+    if (snapshot_path && !shutdown_requested.load()) {
+        if (!rows || std::getline(snapshots, snapshot_line) || snapshots.bad() || !snapshots.eof()) {
+            std::cerr << "Expected one snapshot per message for " << rows << " rows\n";
+            return 1;
+        }
+    }
+
     std::cout << "Historical reconstruction (observed orders only)\n"
+              << "rows=" << rows << " processed=" << applied
+              << " skipped=" << malformed + hidden + crosses << " rejected=" << missing + invalid
+              << " unsupported=" << unsupported << '\n'
               << "applied=" << applied << " missing=" << missing << " invalid=" << invalid
               << " malformed=" << malformed << " unsupported=" << unsupported << '\n'
               << "deletion_mismatches=" << mismatches << " visible_executions=" << executions
@@ -248,6 +279,14 @@ static int replay_historical(const std::string& path) {
               << " crosses=" << crosses << '\n'
               << "orders=" << book.order_count() << " bid_levels=" << book.bids().size()
               << " ask_levels=" << book.asks().size() << '\n';
+    if (snapshot_path) {
+        std::cout << "snapshot_rows=" << comparison.rows << " depth=" << levels.size()
+                  << " exact_rows=" << comparison.exact_rows << '\n'
+                  << "exact_levels=" << comparison.exact << " missing_prices=" << comparison.missing
+                  << " below_quantity=" << comparison.below << " above_quantity=" << comparison.above
+                  << " rank_mismatches=" << comparison.rank_mismatches
+                  << " unexpected_levels=" << comparison.unexpected_levels << '\n';
+    }
     if (shutdown_requested.load()) std::cout << "Replay interrupted\n";
     return 0;
 }
@@ -264,11 +303,17 @@ int main(int argc, char* argv[]) {
     for (int i = 1; i < argc; i++) {
         std::string arg(argv[i]);
         if (arg == "--historical") {
-            if (argc != 3 || i != 1 || std::string_view(argv[2]).starts_with("--")) {
-                std::cerr << "Usage: engine --historical messages.csv\n";
+            const bool validate = argc == 5 && std::string_view(argv[3]) == "--snapshots" &&
+                                  !std::string_view(argv[4]).starts_with("--");
+            if (i != 1 || (argc != 3 && !validate) || std::string_view(argv[2]).starts_with("--")) {
+                std::cerr << "Usage: engine --historical messages.csv [--snapshots orderbook.csv]\n";
                 return 1;
             }
-            return replay_historical(argv[2]);
+            return replay_historical(argv[2], validate ? argv[4] : nullptr);
+        }
+        if (arg == "--snapshots") {
+            std::cerr << "--snapshots requires --historical messages.csv\n";
+            return 1;
         }
         if (arg == "--grpc") {
             grpc_mode = true;

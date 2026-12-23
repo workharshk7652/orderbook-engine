@@ -313,3 +313,19 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** All 99 tests passed, including nine new cases. Seven focused UBSan tests passed. Independent aggregation matched all 1,970 final AAPL levels across 10,085 observed orders.
 
 **Limitations** Missing initial state and depth filtering can leave stale levels. The sample contained 8,381 missing-ID events. Snapshot accuracy remains unverified.
+
+## 4.3. Validate historical depth against snapshots
+
+**Objective** Measure how much displayed liquidity the message stream can reconstruct.
+
+**Previous implementation** Independent replays agreed on final depth but shared the same missing history.
+
+**Solution** Pair each message with its post-event snapshot by row. Compare volume at the same side and price, track rank differences separately and partition message outcomes into four disjoint counts.
+
+**Technical takeaway** A missing best price shifts deeper ranks. Matching by price avoids attributing every shift to wrong size. Comparing D ranks against L observed levels takes O(D log L) worst-case time and O(D) extra space.
+
+**Example** A bid left the top ten at 102 shares and returned with 2. The intervening feed contained no update at that price.
+
+**Results** 104 tests passed. Python reproduced the AAPL totals. Of 8,007,820 displayed observations, 24.89% matched side, price and size. No full ten-level row matched.
+
+**Limitations** Missing initial orders and unobserved changes outside the top ten leave gaps and stale volume. Counts describe this session only.
