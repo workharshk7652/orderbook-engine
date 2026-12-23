@@ -68,6 +68,8 @@ grpc::Status OrderBookServiceImpl::process(
         std::lock_guard lock(submit_mutex_);
         if (context.IsCancelled())
             return {grpc::StatusCode::CANCELLED, "request cancelled"};
+        if (queue_.closed())
+            return {grpc::StatusCode::UNAVAILABLE, "engine shutting down"};
         if (!symbol_) symbol_ = req.symbol();
         if (*symbol_ != req.symbol())
             return {grpc::StatusCode::INVALID_ARGUMENT, "symbol mismatch"};
@@ -126,20 +128,23 @@ grpc::Status OrderBookServiceImpl::StreamOrders(
     return grpc::Status::OK;
 }
 
-void run_grpc_server(OrderQueue& queue) {
+void OrderBookServiceImpl::stop_admission() {
+    std::lock_guard lock(submit_mutex_);
+    queue_.close();
+}
+
+std::unique_ptr<grpc::Server> start_grpc_server(OrderBookServiceImpl& service) {
     std::string address("0.0.0.0:50051");
 
     grpc::reflection::InitProtoReflectionServerBuilderPlugin();
 
-    OrderBookServiceImpl service(queue);
-    
     grpc::ServerBuilder builder;
     builder.AddListeningPort(
         address,
         grpc::InsecureServerCredentials());
     builder.RegisterService(&service);
 
-    std::unique_ptr<grpc::Server> server(builder.BuildAndStart());
-    std::cout << "[grpc] listening on " << address << "\n";
-    server->Wait();
+    auto server = builder.BuildAndStart();
+    if (server) std::cout << "[grpc] listening on " << address << std::endl;
+    return server;
 }

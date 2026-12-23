@@ -407,3 +407,60 @@ TEST_F(GrpcGateway, DisconnectAfterAdmissionDoesNotInvalidateOrder) {
     ASSERT_EQ(result.trades_size(), 1);
     EXPECT_EQ(result.trades(0).buy_order_id(), 1u);
 }
+
+// In-process gRPC closes the transport immediately on Shutdown, even with a deadline.
+class GatewayShutdown : public GrpcGateway {
+    void SetUp() override {
+        grpc::ServerBuilder builder;
+        int port = 0;
+        builder.AddListeningPort("127.0.0.1:0", grpc::InsecureServerCredentials(), &port);
+        builder.RegisterService(&service);
+        server = builder.BuildAndStart();
+        ASSERT_NE(server, nullptr);
+        stub = orderbook::OrderBookService::NewStub(grpc::CreateChannel(
+            "127.0.0.1:" + std::to_string(port), grpc::InsecureChannelCredentials()));
+    }
+};
+
+TEST_F(GatewayShutdown, ShutdownDrainsBacklogAndRejectsLateCalls) {
+    for (uint64_t id = 1; id < OrderQueue::capacity(); ++id)
+        ASSERT_TRUE(queue.try_submit(OrderEvent{.id = id, .type = OrderType::CANCEL}));
+
+    grpc::Status result;
+    std::thread client([&] { result = place(request(OrderQueue::capacity())); });
+    // Wait for the RPC to occupy the final slot before starting the consumer.
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    while (queue.size_approx() < OrderQueue::capacity() &&
+           std::chrono::steady_clock::now() < deadline)
+        std::this_thread::yield();
+    service.stop_admission();
+    EXPECT_FALSE(queue.drained());
+    EXPECT_EQ(place(request(1)).error_code(), grpc::StatusCode::UNAVAILABLE);
+    start_engine();
+    server->Shutdown(std::chrono::system_clock::now() + 3s);
+    server->Wait();
+    client.join();
+    stop_engine();
+    EXPECT_TRUE(result.ok()) << result.error_message();
+    EXPECT_TRUE(queue.drained());
+    ASSERT_EQ(processed.size(), OrderQueue::capacity());
+    for (size_t i = 0; i < processed.size(); ++i)
+        EXPECT_EQ(processed[i].id, i + 1);
+}
+
+TEST_F(GatewayShutdown, ShutdownCancelsIdleStream) {
+    start_engine();
+    grpc::ClientContext context;
+    context.set_deadline(std::chrono::system_clock::now() + 5s);
+    auto stream = stub->StreamOrders(&context);
+    ASSERT_TRUE(stream->Write(request(1)));
+    orderbook::OrderResponse response;
+    ASSERT_TRUE(stream->Read(&response));
+    service.stop_admission();
+    server->Shutdown(std::chrono::system_clock::now() + 100ms);
+    server->Wait();
+    auto status = stream->Finish();
+    EXPECT_FALSE(status.ok());
+    EXPECT_NE(status.error_code(), grpc::StatusCode::DEADLINE_EXCEEDED);
+    EXPECT_TRUE(queue.drained());
+}

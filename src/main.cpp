@@ -96,12 +96,10 @@ static void pin_worker(const char* role, int cpu) {
 // -------------------------------------------------------
 OrderQueue order_queue;
 
-// Signal: producer sets this when done sending
-std::atomic<bool> producer_done{false};
-
 // Stats
 std::atomic<uint64_t> total_trades{0};
 
+static_assert(std::atomic<bool>::is_always_lock_free);
 std::atomic<bool> shutdown_requested{false};
 
 // path to Lobster CSV — set in main()
@@ -125,7 +123,7 @@ void producer_fn(int cpu) {
 
     if (use_synthetic) {
         // synthetic fallback — same as M3
-        for (size_t i = 0; i < 100000; i++) {
+        for (size_t i = 0; i < 100000 && !shutdown_requested.load(); i++) {
             OrderEvent event{
                 .id = i + 1,
                 .price = 180050,
@@ -140,7 +138,7 @@ void producer_fn(int cpu) {
         }
     } else {
         std::string line;
-        while (std::getline(file, line)) {
+        while (!shutdown_requested.load() && std::getline(file, line)) {
             // trim Windows \r if present
             if (!line.empty() && line.back() == '\r')
                 line.pop_back();
@@ -156,7 +154,7 @@ void producer_fn(int cpu) {
         }
     }
 
-    producer_done.store(true, std::memory_order_release);
+    order_queue.close();
     std::cout << "[producer] sent="    << sent
               << "  skipped=" << skipped << "\n";
 }
@@ -183,15 +181,8 @@ void engine_fn(int cpu) {
             if (item->reply)
                 item->reply->set_value({outcome, std::move(fills)});
             processed++;
-        } else {
-            if (shutdown_requested.load(std::memory_order_acquire)
-                && order_queue.empty()) {
-                break;
-            }
-            if (producer_done.load(std::memory_order_acquire)
-                && order_queue.empty()) {
-                break;
-            }
+        } else if (order_queue.drained()) {
+            break;
         }
     }
 
@@ -231,27 +222,27 @@ int main(int argc, char* argv[]) {
         std::cout << "Order book engine — M6 (gRPC gateway)\n";
         std::cout << "sizeof(Order) = " << sizeof(Order) << " bytes\n\n";
 
+        OrderBookServiceImpl service(order_queue);
+        auto server = start_grpc_server(service);
+        if (!server) {
+            std::cerr << "[grpc] server startup failed\n";
+            return 1;
+        }
         std::thread engine(engine_fn, cpus.engine);
 
-        // run gRPC server in separate thread
-        std::thread grpc_thread([&](){
-            run_grpc_server(order_queue);
-        });
-
-        // wait for Ctrl+C
         while (!shutdown_requested.load(std::memory_order_acquire)) {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
 
         std::cout << "\n[main] shutdown signal received\n";
-        producer_done.store(true, std::memory_order_release);
+        service.stop_admission();
+        // Let active calls finish while the engine drains, then cancel idle streams.
+        server->Shutdown(std::chrono::system_clock::now() + std::chrono::seconds(2));
+        server->Wait();
         engine.join();
 
         std::cout << "[engine] total trades: "
                   << total_trades.load() << "\n";
-
-        // grpc_thread runs server->Wait() — detach it
-        grpc_thread.detach();
     } else {
         // ---- file replay mode (M4/M5 — unchanged) ----
         g_data_path = data_path;

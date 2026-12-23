@@ -90,12 +90,13 @@ TEST(SPSC, ConcurrentProducerConsumer) {
         }
     });
 
-    // consumer: pop all, sum them
+    // consumer: check every position and the sum
     std::thread consumer([&]() {
         uint64_t count = 0;
         while (count < N) {
             auto v = q.pop();
             if (v.has_value()) {
+                EXPECT_EQ(*v, count);
                 sum_consumed += *v;
                 count++;
             }
@@ -245,4 +246,27 @@ TEST(SPSC, FullCapacityAcrossCounterRollover) {
 TEST(SPSC, CountersAreLockFreeOnTarget) {
     SPSCQueue<OrderEvent, 2> queue;
     EXPECT_TRUE(queue.counters_lock_free());
+}
+
+TEST(SPSC, CloseDrainsEveryPublishedOrderInSequence) {
+    auto queue = std::make_unique<OrderQueue>();
+    constexpr uint64_t count = 3 * OrderQueue::capacity() + 17;
+    EXPECT_FALSE(queue->drained());
+    std::thread producer([&] {
+        for (uint64_t id = 1; id <= count; ++id)
+            queue->submit(OrderEvent{.id = id});
+        queue->close();
+        EXPECT_FALSE(queue->submit(OrderEvent{.id = count + 1}));
+    });
+
+    uint64_t received = 0;
+    while (!queue->drained()) {
+        if (auto item = queue->pop()) {
+            ++received;
+            EXPECT_EQ(item->event.id, received);
+        }
+    }
+    producer.join();
+    EXPECT_EQ(received, count);
+    EXPECT_TRUE(queue->empty());
 }

@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow. Append verified results and engineering decisions to [DEVELOPMENT.md](DEVELOPMENT.md) after each completed submodule.
 
-**Next up is 3.5, shutdown and concurrency validation.** Await the next command. Module 3 is in progress. All entries from 3.5 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 4.1, LOBSTER reader and event mapping.** Await the next command. All entries from 4.1 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -209,9 +209,24 @@ The queue moves an event and optional promise together. Each handler releases th
 
 The baseline Debug commands passed all 5 CTest targets (76 GoogleTest and 3 Python cases). All ten in-process gateway tests passed 20/20 repetitions with `timeout 90 ./build-debug/test_grpc_gateway --gtest_repeat=20`. Coverage includes actual matching through a pooled consumer, duplicate request correlation, saturation, expiry with and without fills, invalid input, full-pool rejection and recovery, cancellation and disconnect after admission. The 2.1 replay processed 500,002 events and produced 250,001 trades. No sanitizer, network latency or shutdown-under-load run.
 
-### Remaining concurrency work
+### 3.5. Shutdown and concurrency validation — complete with open TSan findings
 
-- **3.5** Drain queues, stop threads and release shared resources in order. Verify exact concurrent sequences and shutdown under load, and run TSan.
+Replay observes signals between rows and closes after its last publication. RPC shutdown closes admission under the submission mutex, gives calls two seconds to finish and waits for the server. The engine exits only after acquiring closure and rechecking the queue. Main joins it before releasing the service. An idle input blocked in getline still needs input or EOF. An RPC exceeding the grace period can lose its response even though the order drains.
+
+Baseline Debug commands passed 5/5 targets and 82 cases (43 book, 12 queue, 12 allocator, 12 gateway and 3 affinity). The gateway passed 20/20 runs with `timeout 90 ./build-debug/test_grpc_gateway --gtest_repeat=20`. Shutdown tests need loopback TCP because in-process shutdown closed the transport before delivery. Tests checked all 196,625 IDs across wraps, all 65,536 slots with a pending RPC, late rejection and idle stream cancellation. Temporary process checks matched sent and processed counts on SIGINT (96,226) and SIGTERM (96,335). Four live streams received all 1,266 processed results during SIGTERM.
+
+```sh
+cmake -S . -B /tmp/order-tsan35 -DCMAKE_BUILD_TYPE=TSan -DCMAKE_EXE_LINKER_FLAGS=-no-pie
+cmake --build /tmp/order-tsan35 --target test_spsc test_grpc_gateway engine -j3
+cd /tmp/order-tsan35
+export TSAN_OPTIONS=halt_on_error=1
+./test_spsc
+./engine /tmp/nonexistent35
+./test_grpc_gateway
+TSAN_OPTIONS=halt_on_error=1:ignore_noninstrumented_modules=1 ./test_grpc_gateway --gtest_filter='GatewayShutdown.*'
+```
+
+After startup mapping retries, TSan passed 12 queue cases and synthetic replay (100,000 events, 50,000 trades). Full gateway TSan stopped at libgrpc.so.29 epoll_create1/epoll_wait. Ignoring uninstrumented modules exposed a protobuf ReadTag/UnsafeVarint report during in-process streaming. Both loopback shutdown cases passed with that option. These diagnostics cannot establish race freedom with system libraries. Investigate with instrumented dependencies in 5.4.
 
 ## 4. Historical data and simulation
 
@@ -263,7 +278,7 @@ Update this register with evidence as work progresses.
 
 | Current issue | Target |
 |---|---|
-| Shutdown must stop admission, drain the queue and resolve pending RPCs | 3.5 |
+| Resolve gRPC and protobuf transport TSan reports with instrumented dependencies | 5.4 |
 | Legacy trade-only APIs and is_filled() still lack lifecycle detail. Use process_event for outcomes | 5.2 |
 | Misleading parser name and incomplete historical event semantics | 4.1–4.3 |
 | Differential and stress coverage incomplete | 5 |

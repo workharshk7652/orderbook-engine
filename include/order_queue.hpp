@@ -4,6 +4,7 @@
 #include "order_result.hpp"
 #include "spsc_queue.hpp"
 
+#include <atomic>
 #include <future>
 #include <memory>
 #include <thread>
@@ -18,6 +19,7 @@ struct QueuedOrder {
 class OrderQueue {
     using Ring = SPSCQueue<QueuedOrder, 65536>;
     Ring events_;
+    std::atomic<bool> closed_{false};
 
 public:
     static constexpr size_t capacity() { return Ring::capacity(); }
@@ -25,14 +27,27 @@ public:
     // Both submission paths require a single producer or external serialization.
     bool try_submit(const OrderEvent& event,
                     std::unique_ptr<std::promise<ExecutionReport>> reply = nullptr) {
+        if (closed()) return false;
         return events_.push({event, std::move(reply)});
     }
 
-    void submit(const OrderEvent& event) {
-        while (!try_submit(event))
+    bool submit(const OrderEvent& event) {
+        while (!try_submit(event)) {
+            if (closed()) return false;
             std::this_thread::yield();
+        }
+        return true;
+    }
+
+    // Only the producer may close, serialized with its final publication.
+    void close() { closed_.store(true, std::memory_order_release); }
+    bool closed() const { return closed_.load(std::memory_order_acquire); }
+
+    bool drained() const {
+        return closed() && events_.empty();
     }
 
     std::optional<QueuedOrder> pop() { return events_.pop(); }
+    size_t size_approx() const { return events_.size_approx(); }
     bool empty() const { return events_.empty(); }
 };

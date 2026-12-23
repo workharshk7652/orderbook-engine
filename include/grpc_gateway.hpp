@@ -3,6 +3,7 @@
 #include "order_queue.hpp"
 #include "order.grpc.pb.h"
 
+#include <grpcpp/server.h>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -18,6 +19,8 @@ class OrderBookServiceImpl final : public orderbook::OrderBookService::Service {
 public:
     explicit OrderBookServiceImpl(OrderQueue& queue) : queue_(queue) {}
 
+    void stop_admission();
+
     grpc::Status PlaceOrder(grpc::ServerContext* context,
                             const orderbook::OrderRequest* request,
                             orderbook::OrderResponse* response) override;
@@ -26,4 +29,4 @@ public:
         grpc::ServerReaderWriter<orderbook::OrderResponse, orderbook::OrderRequest>* stream) override;
 };
 
-void run_grpc_server(OrderQueue& queue);
+std::unique_ptr<grpc::Server> start_grpc_server(OrderBookServiceImpl& service);

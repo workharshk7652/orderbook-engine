@@ -265,3 +265,19 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** All 79 cases passed. Ten gateway tests passed 20 repetitions against a pooled consumer. Replay processed 500,002 events and produced 250,001 trades.
 
 **Limitations** A disconnect after enqueue can leave a caller uncertain about execution. Streams wait for each result in turn. Coordinated shutdown and network performance remain unverified.
+
+## 3.5. Drain admitted orders on shutdown
+
+**Objective** Stop accepting work and finish every published event before teardown.
+
+**Previous implementation** A signal could stop the consumer while replay still published. The detached server could outlive the engine.
+
+**Solution** The producer closes the queue after its final push. RPC closure shares the submission mutex. Main waits for server shutdown and joins the engine. The consumer acquires closure before checking for an empty ring.
+
+**Technical takeaway** An empty ring can be temporary. Release/acquire orders the last publication before the final empty check. Closure costs O(1) and draining N orders requires O(N) queue work plus matching.
+
+**Example** With the final slot occupied by a pending RPC, a late submission received UNAVAILABLE and the admitted caller received its result.
+
+**Results** All 82 functional cases passed, including 20 gateway suite runs. Four live streams received 1,266 of 1,266 processed results on SIGTERM. TSan passed 12 queue tests and synthetic replay.
+
+**Limitations** Full gateway TSan reported gRPC epoll and protobuf buffer races across separate runs. Both TCP shutdown tests passed with uninstrumented modules ignored. Blocking input can delay shutdown and the two-second RPC grace period limits reply delivery.
