@@ -432,3 +432,77 @@ TEST(OrderBook, LevelQuantityExceedsUint32Max) {
     level.remove(&first);
     EXPECT_EQ(level.total_qty, 0u);
 }
+
+TEST(OrderBook, PartialCancelPreservesPriorityAndLevelTotal) {
+    OrderBook book;
+    Order first = make_order(1, Side::BUY, 500, 100);
+    Order second = make_order(2, Side::BUY, 500, 50);
+    book.add_order(&first);
+    book.add_order(&second);
+
+    ASSERT_TRUE(book.cancel_order(1, 40));
+    EXPECT_EQ(first.quantity, 100u);
+    EXPECT_EQ(first.remaining_qty, 60u);
+
+    testing::internal::CaptureStdout();
+    book.print_book();
+    EXPECT_NE(testing::internal::GetCapturedStdout().find("qty=110\n"), std::string::npos);
+
+    Order sell = make_order(3, Side::SELL, 500, 70);
+    auto trades = book.add_order(&sell);
+    ASSERT_EQ(trades.size(), 2u);
+    EXPECT_EQ(trades[0].buy_order_id, 1u);
+    EXPECT_EQ(trades[0].quantity, 60u);
+    EXPECT_EQ(trades[1].buy_order_id, 2u);
+    EXPECT_EQ(second.remaining_qty, 40u);
+}
+
+TEST(OrderBook, RejectInvalidCancellationAfterFill) {
+    OrderBook book;
+    Order ask = make_order(1, Side::SELL, 500, 100);
+    Order buy = make_order(2, Side::BUY, 500, 60);
+    book.add_order(&ask);
+    book.add_order(&buy);
+
+    EXPECT_FALSE(book.cancel_order(99, 10));
+    EXPECT_FALSE(book.cancel_order(1, 0));
+    EXPECT_FALSE(book.cancel_order(1, 41));
+    EXPECT_EQ(ask.remaining_qty, 40u);
+
+    ASSERT_TRUE(book.cancel_order(1, 15));
+    Order next = make_order(3, Side::BUY, 500, 50);
+    auto trades = book.add_order(&next);
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].quantity, 25u);
+}
+
+TEST(OrderBook, ExactCancellationRemovesLevelAndReleasesID) {
+    OrderBook book;
+    Order ask = make_order(1, Side::SELL, 500, 100);
+    book.add_order(&ask);
+    ASSERT_TRUE(book.cancel_order(1, 30));
+    ASSERT_TRUE(book.cancel_order(1, 70));
+    EXPECT_EQ(ask.remaining_qty, 0u);
+    EXPECT_FALSE(book.cancel_order(1));
+
+    Order buy = make_order(2, Side::BUY, 500, 50);
+    EXPECT_TRUE(book.add_order(&buy).empty());
+    Order replacement = make_order(1, Side::SELL, 500, 50);
+    auto trades = book.add_order(&replacement);
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].quantity, 50u);
+}
+
+TEST(OrderBook, CancelEventRemovesRemainingOrderAfterReduction) {
+    OrderBook book;
+    Order bid = make_order(1, Side::BUY, 500, 100);
+    book.add_order(&bid);
+    ASSERT_TRUE(book.cancel_order(1, 30));
+
+    Order cancel{};
+    cancel.type = OrderType::CANCEL;
+    cancel.id = bid.id;
+    EXPECT_TRUE(book.add_order(&cancel).empty());
+    EXPECT_EQ(bid.remaining_qty, 70u);
+    EXPECT_FALSE(book.cancel_order(bid.id));
+}

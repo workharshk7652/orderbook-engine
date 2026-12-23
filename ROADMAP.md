@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow.
 
-**Next up is 1.4B, partial cancellation.** Await the next command. Module 1 is in progress. All entries from 1.4B onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 1.4C, order amendments.** Await the next command. Module 1 is in progress. All entries from 1.4C onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -36,9 +36,11 @@ The shared matching loop ignores market prices and preserves best-price FIFO exe
 
 All four new cases failed before implementation and passed afterward with `./build-debug/test_order_book --gtest_filter='OrderBook.Market*:OrderBook.LevelQuantity*'`. They cover a multi-level buy with FIFO, a sell exhausting bids, empty-book expiry, ID reuse and level totals above UINT32_MAX through removal. The three baseline commands above passed with 3/3 CTest targets and 34/34 cases (21 OrderBook, 6 SPSC, 7 SlabAllocator). No sanitizer or benchmark run.
 
-### 1.4B. Partial cancellation
+### 1.4B. Partial cancellation — complete
 
-Reduce remaining and aggregate quantities together without changing FIFO position. Remove fully cancelled orders and empty levels. Define and test unknown IDs, zero and excessive reductions, partial and full removal. Preserve expected amortized O(1) cancellation.
+`cancel_order(id, quantity)` returns false without mutation for unknown IDs, zero or excessive reductions. A smaller reduction updates remaining and aggregate quantities in place, preserving FIFO. An exact reduction removes the order and sets its remainder to zero. ID-only calls and CANCEL events retain full removal with the unexecuted quantity preserved. Empty levels are erased through stored iterators. Cancellation remains expected amortized O(1).
+
+Four new tests cover priority, totals, validation after a fill, exact removal, ID reuse and legacy event handling. `./build-debug/test_order_book --gtest_filter='OrderBook.*Cancel*'` passed 8/8. All three baseline commands passed with 3/3 CTest targets and 38/38 cases (25 OrderBook, 6 SPSC, 7 SlabAllocator). No sanitizer or benchmark run.
 
 ### 1.4C. Amendments
 
@@ -114,11 +116,11 @@ Update this register with evidence as work progresses.
 
 | Current issue | Target |
 |---|---|
-| Partial cancellation and amendments absent | 1.4B–C |
+| Amendments absent | 1.4C |
 | Symbol isolation missing and deeper displays show highest asks | 1.5 |
 | Processed pool slots lack safe reclamation | 2.1–2.4 |
 | Concurrent RPC handlers can violate single-producer ownership | 3.3 |
-| Empty trade vector conflates rejection and acceptance without fills | 3.4 |
+| Empty trade vector conflates rejection and acceptance without fills. is_filled() cannot distinguish exact reductions from executions | 3.4 |
 | Misleading parser name and incomplete historical event semantics | 4.1–4.3 |
 | Validation and stress coverage incomplete | 1.5, 5 |
 | Existing benchmark methodology unverified | 6–7 |

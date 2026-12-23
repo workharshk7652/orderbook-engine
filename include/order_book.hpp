@@ -4,6 +4,7 @@
 #include "order.hpp"
 
 #include <map>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 #include <cstdint>
@@ -98,21 +99,33 @@ class OrderBook {
         return trades;
     }
 
-    void cancel_order(uint64_t order_id) {
+    bool cancel_order(uint64_t order_id, std::optional<uint32_t> quantity = std::nullopt) {
         auto it = order_map.find(order_id);
-        if (it == order_map.end()) return;
+        if (it == order_map.end()) return false;
 
         Order* o = it->second.order;
         auto lvl_it = it->second.level;
 
-        auto& levels = (o->side == Side::BUY) ? bid_levels : ask_levels;
         auto& level = lvl_it->second;
+        const uint32_t reduction = quantity.value_or(o->remaining_qty);
+        if (reduction == 0 || reduction > o->remaining_qty)
+            return false;
 
+        if (reduction < o->remaining_qty) {
+            o->remaining_qty -= reduction;
+            level.total_qty -= reduction;
+            return true;
+        }
+
+        auto& levels = (o->side == Side::BUY) ? bid_levels : ask_levels;
         level.remove(o);
+        // ID-only cancellation preserves the unexecuted quantity for callers.
+        if (quantity) o->remaining_qty = 0;
         order_map.erase(it);
 
         if (level.empty())
             levels.erase(lvl_it);
+        return true;
     }
 
     void print_book() const {
