@@ -437,3 +437,17 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** Median 6.281 million rows/s across five pinned Release runs (range 5.964–6.363 million). An independent check matched all six fields on 400,391 rows. All 140 Debug cases passed.
 
 **Limitations** Results describe one file and WSL2 host. The installed benchmark library reported a Debug build. The timed loop excludes disk I/O and does not sample individual row latency.
+
+## 7.2. Compare standard and slab allocation
+
+**Objective** Measure steady-state allocation and release with equivalent order lifetimes.
+
+**Previous implementation** The allocation probe counted calls inside the matcher. It did not time aligned standard allocation against slab reuse.
+
+**Solution** Construct matching batches of 64 or 4,096 orders and release them in the same order. Verify the ID checksum and total slab reclamation.
+
+**Technical takeaway** A slab pays to map storage and build its free list up front. The benchmark excludes that setup and measures reusing an existing pool.
+
+**Results** Median throughput was 36.23 vs 6.66 million pairs/s for 64 live orders and 33.73 vs 6.37 million for 4,096, slab and standard respectively. All 140 Debug cases passed.
+
+**Limitations** This measures warm, single-threaded reuse on WSL2 with two batch sizes. It excludes matcher work, tail latency and slab startup.

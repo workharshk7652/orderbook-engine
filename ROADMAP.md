@@ -2,7 +2,7 @@
 
 Personal portfolio project for HFT, quant developer and C++ systems interviews. Preserve working functionality and prioritize correctness, simplicity, measurable performance and interview relevance. Fix confirmed memory safety, race and matching bugs. Avoid production feature expansion, unnecessary abstractions, exhaustive edge cases and large refactors. Follow [AGENTS.md](AGENTS.md) and update [DEVELOPMENT.md](DEVELOPMENT.md) after each submodule.
 
-**Next up is Module 7.2, allocator benchmarks.** Await the next command. Modules 7–8 are pending. Keep checks practical, reuse completed results and report significant blockers after limited investigation.
+**Next up is Module 7.3, SPSC benchmarks.** Await the next command. Modules 7–8 are pending. Keep checks practical, reuse completed results and report significant blockers after limited investigation.
 
 ## 0. Reproducible baseline — complete
 
@@ -373,8 +373,27 @@ Release parser built with GCC 12.4 and -O2, pinned to logical CPU 2 on a Ryzen 7
 
 An independent Python Decimal and integer comparison matched all six fields across 400,391 rows. A mixed fixture counted three physical rows and one valid row. Missing input produced an error. The Debug build and all 12 CTest targets passed (140 cases), including seven parser cases.
 
+### 7.2. Allocator throughput — complete
+
+Each single-threaded iteration constructs 64 or 4,096 aligned `Order` objects, keeps the full batch live, then checks IDs and releases objects in the same stride-17 order. Standard allocation uses aligned `new`/`delete`. Slab allocation uses `make`/`destroy` with exact batch capacity. Each item is one allocation and release pair. Timing includes common object initialization, pointer traversal and checksum work. Slab mapping, free-list setup and unmapping are outside timing.
+
+```sh
+cmake --build build-release --target bench_allocator -j4
+taskset -c 2 ./build-release/bench_allocator --benchmark_min_time=0.5s \
+    --benchmark_min_warmup_time=0.25 --benchmark_repetitions=5 \
+    --benchmark_enable_random_interleaving=true --benchmark_out=/tmp/allocator72.json --benchmark_out_format=json
+```
+
+Same WSL2 host, CPU 2, GCC 12.4 and -O2 as 7.1. Each cell reports median millions of pairs/s with the five-run range in parentheses.
+
+| Live orders | Standard | Slab | Median ns/pair, standard / slab |
+|---|---:|---:|---:|
+| 64 | 6.660 (6.383–6.895) | 36.231 (35.707–36.484) | 150.16 / 27.60 |
+| 4,096 | 6.372 (6.196–6.447) | 33.733 (33.546–34.445) | 156.95 / 29.64 |
+
+The slab delivered 5.44× and 5.29× the median throughput for these workloads. The ns/pair figures are reciprocals of aggregate throughput. Individual-operation latency and pool setup cost were outside this measurement. The installed Google Benchmark library reported a Debug build. All configurations passed their checksum and slab drain checks. All 12 allocator cases and all 140 Debug cases passed.
+
 ### Remaining benchmarks
-- **7.2 Allocator** Compare standard and slab allocation under equivalent lifetimes.
 - **7.3 SPSC** Measure producer-to-consumer throughput and latency under a stated load.
 - **7.4 Cancellation** Measure successful cancellation cost at documented book sizes.
 - **7.5 End to end** Measure throughput and latency across the chosen engine path. Distinguish events, rejections and trades.
