@@ -633,3 +633,145 @@ TEST(OrderBook, ModifyInvalidAndUnchangedRequestsPreserveBook) {
     ASSERT_EQ(trades.size(), 1u);
     EXPECT_EQ(trades[0].buy_order_id, 1u);
 }
+
+TEST(OrderBook, InvariantsAcrossMixedEvents) {
+    OrderBook book;
+    Order a = make_order(1, Side::SELL, 500, 10);
+    Order b = make_order(2, Side::SELL, 500, 20);
+    Order c = make_order(3, Side::SELL, 501, 40);
+    Order bid = make_order(4, Side::BUY, 490, 60);
+    ASSERT_TRUE(book.check_invariants());
+    for (Order* o : {&c, &a, &b, &bid}) {
+        ASSERT_TRUE(book.add_order(o).empty());
+        ASSERT_TRUE(book.check_invariants());
+    }
+
+    ASSERT_TRUE(book.cancel_order(2, 5));
+    ASSERT_TRUE(book.check_invariants());
+    ASSERT_TRUE(book.modify_order(1, 500, 15, 10));
+    ASSERT_TRUE(book.check_invariants());
+    auto trades = book.modify_order(4, 501, 50, 20);
+    ASSERT_TRUE(trades);
+    ASSERT_EQ(trades->size(), 3u);
+    EXPECT_EQ((*trades)[0].sell_order_id, 2u);
+    EXPECT_EQ((*trades)[1].sell_order_id, 1u);
+    EXPECT_EQ((*trades)[2].sell_order_id, 3u);
+    for (const auto& trade : *trades)
+        EXPECT_GT(trade.quantity, 0u);
+    EXPECT_EQ(c.remaining_qty, 20u);
+    ASSERT_TRUE(book.check_invariants());
+    EXPECT_FALSE(book.cancel_order(4));
+
+    Order cancel{};
+    cancel.type = OrderType::CANCEL;
+    cancel.id = 3;
+    EXPECT_TRUE(book.add_order(&cancel).empty());
+    ASSERT_TRUE(book.check_invariants());
+    EXPECT_FALSE(book.cancel_order(3));
+    Order market = make_order(5, Side::BUY, 0, 10);
+    market.type = OrderType::MARKET;
+    EXPECT_TRUE(book.add_order(&market).empty());
+    EXPECT_FALSE(book.cancel_order(5));
+    EXPECT_TRUE(book.check_invariants());
+}
+
+TEST(OrderBook, InvariantsDetectBrokenLinksTotalsAndIndex) {
+    OrderBook book;
+    Order a = make_order(1, Side::BUY, 500, 10);
+    Order b = make_order(2, Side::BUY, 500, 20);
+    book.add_order(&a);
+    book.add_order(&b);
+    ASSERT_TRUE(book.check_invariants());
+
+    b.prev = nullptr;
+    EXPECT_FALSE(book.check_invariants());
+    b.prev = &a;
+    b.next = &a;
+    EXPECT_FALSE(book.check_invariants());
+    b.next = nullptr;
+    --a.remaining_qty;
+    EXPECT_FALSE(book.check_invariants());
+    ++a.remaining_qty;
+    b.id = a.id;
+    EXPECT_FALSE(book.check_invariants());
+    b.id = 2;
+    EXPECT_TRUE(book.check_invariants());
+}
+
+TEST(OrderBook, InvalidEventsLeaveRestingOrdersIntact) {
+    OrderBook book;
+    Order bid = make_order(1, Side::BUY, 500, 10);
+    book.add_order(&bid);
+    EXPECT_TRUE(book.add_order(nullptr).empty());
+    ASSERT_TRUE(book.check_invariants());
+
+    Order invalid = make_order(2, Side::SELL, 500, 10);
+    auto reject = [&] {
+        EXPECT_TRUE(book.add_order(&invalid).empty());
+        EXPECT_EQ(bid.remaining_qty, 10u);
+        EXPECT_FALSE(book.cancel_order(2));
+        EXPECT_TRUE(book.check_invariants());
+    };
+    invalid.side = static_cast<Side>(99);
+    reject();
+    invalid.side = Side::SELL;
+    invalid.type = static_cast<OrderType>(99);
+    reject();
+    invalid.type = OrderType::LIMIT;
+    invalid.price = -1;
+    reject();
+    invalid.price = 500;
+    invalid.remaining_qty = 9;
+    reject();
+    invalid.remaining_qty = 11;
+    reject();
+    invalid.remaining_qty = 10;
+    EXPECT_EQ(book.add_order(&invalid).size(), 1u);
+    EXPECT_TRUE(book.check_invariants());
+}
+
+TEST(OrderBook, SymbolBindingSurvivesEmptyBook) {
+    OrderBook book;
+    Order invalid = make_order(1, Side::BUY, -1, 10);
+    book.add_order(&invalid);
+    Order bid = make_order(1, Side::BUY, 500, 10);
+    bid.symbol_id = 7;
+    book.add_order(&bid);
+    Order other = make_order(2, Side::SELL, 500, 10);
+    EXPECT_TRUE(book.add_order(&other).empty());
+    other.type = OrderType::MARKET;
+    EXPECT_TRUE(book.add_order(&other).empty());
+    other.id = 1;
+    other.type = OrderType::CANCEL;
+    book.add_order(&other);
+    EXPECT_EQ(bid.remaining_qty, 10u);
+    ASSERT_TRUE(book.check_invariants());
+    ASSERT_TRUE(book.cancel_order(1));
+
+    other.type = OrderType::LIMIT;
+    book.add_order(&other);
+    EXPECT_FALSE(book.cancel_order(1));
+    other.symbol_id = 7;
+    book.add_order(&other);
+    EXPECT_TRUE(book.cancel_order(1));
+    EXPECT_TRUE(book.check_invariants());
+}
+
+TEST(OrderBook, DisplayShowsFiveLowestAsks) {
+    OrderBook book;
+    Order asks[6]{};
+    for (size_t i = 0; i < 6; ++i) {
+        asks[i] = make_order(i + 1, Side::SELL, 600 - 100 * i, 6 - i);
+        book.add_order(&asks[i]);
+        ASSERT_TRUE(book.check_invariants());
+    }
+    testing::internal::CaptureStdout();
+    book.print_book();
+    auto output = testing::internal::GetCapturedStdout();
+    size_t pos = 0;
+    for (int i = 1; i <= 5; ++i) {
+        pos = output.find("qty=" + std::to_string(i) + "\n", pos);
+        ASSERT_NE(pos, std::string::npos);
+    }
+    EXPECT_EQ(output.find("qty=6\n"), std::string::npos);
+}

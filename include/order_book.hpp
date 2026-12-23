@@ -61,7 +61,7 @@ class OrderBook {
     OrderBook& operator=(OrderBook&&) = delete;
 
     std::vector<Trade> add_order(Order* o) {
-        if (!o) return {};
+        if (!o || (symbol_id && o->symbol_id != *symbol_id)) return {};
 
         if(o->type == OrderType::CANCEL) {
             cancel_order(o->id);
@@ -82,6 +82,7 @@ class OrderBook {
         if (order_map.contains(o->id))
             return {};
 
+        if (!symbol_id) symbol_id = o->symbol_id;
         auto trades = match(o);
 
         if (is_limit && !o->is_filled()) {
@@ -158,13 +159,52 @@ class OrderBook {
         return std::vector<Trade>{};
     }
 
+    bool check_invariants() const {
+        if (!bid_levels.empty() && !ask_levels.empty() &&
+            bid_levels.rbegin()->first >= ask_levels.begin()->first)
+            return false;
+
+        size_t count = 0;
+        auto check_side = [&](const PriceMap& levels, Side side) {
+            for (const auto& [price, level] : levels) {
+                if (price <= 0 || level.price != price || !level.head || !level.tail)
+                    return false;
+
+                uint64_t total = 0;
+                const Order* prev = nullptr;
+                for (auto* o = level.head; o; o = o->next) {
+                    // Bound traversal even if a corrupt link forms a cycle.
+                    if (++count > order_map.size() || o->prev != prev ||
+                        o->side != side || o->price != price || o->symbol_id != symbol_id ||
+                        o->type != OrderType::LIMIT || o->is_filled() ||
+                        o->remaining_qty > o->quantity)
+                        return false;
+
+                    auto it = order_map.find(o->id);
+                    if (it == order_map.end() || it->second.order != o ||
+                        &it->second.level->second != &level)
+                        return false;
+
+                    total += o->remaining_qty;
+                    prev = o;
+                }
+                if (prev != level.tail || total != level.total_qty)
+                    return false;
+            }
+            return true;
+        };
+
+        return check_side(bid_levels, Side::BUY) && check_side(ask_levels, Side::SELL) &&
+               count == order_map.size();
+    }
+
     void print_book() const {
         std::cout << "\n=== ORDER BOOK ===\n";
         std::cout << "  ASK side (sellers):\n";
 
         int count = 0;
-        for (auto it = ask_levels.rbegin();
-             it != ask_levels.rend() && count < 5; ++it, ++count) {
+        for (auto it = ask_levels.begin();
+             it != ask_levels.end() && count < 5; ++it, ++count) {
             std::cout << "    ₹" << it->second.price / 100.0
                       << "  qty=" << it->second.total_qty << "\n";
         }
@@ -190,6 +230,7 @@ class OrderBook {
         PriceMap::iterator level;
     };
 
+    std::optional<uint32_t> symbol_id;
     PriceMap bid_levels;
     PriceMap ask_levels;
 

@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow.
 
-**Next up is 1.5, book invariants.** Await the next command. Module 1 is in progress. All entries from 1.5 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 2.1, allocation and object lifetime audit.** Await the next command. Module 1 is complete. All entries from 2.1 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -50,9 +50,13 @@ Same-price reductions retain FIFO position and timestamp. Increases move to the 
 
 `./build-debug/test_order_book --gtest_filter='OrderBook.Modify*'` passed 6/6 covering reductions after fills, increases after cancellation, destination priority, crossing with partial and full fills, ID reuse and invalid or unchanged requests. All three baseline commands passed with 3/3 CTest targets and 44/44 cases (31 OrderBook, 6 SPSC, 7 SlabAllocator). No sanitizer or benchmark run.
 
-### 1.5. Invariants
+### 1.5. Invariants — complete
 
-Check after each valid matching event that the book is uncrossed, each active order occurs once in its FIFO and index, links and endpoints agree and level totals equal summed remainders. Verify positive trades in price-time order and removal of filled or cancelled orders. Test invalid events for unchanged state, including null input, invalid side, negative price and inconsistent quantity. Exercise cancellation through add_order. Enforce single-symbol isolation at a documented boundary and verify best-ask display with more than five levels.
+Call check_invariants() on the owning thread between events while all indexed objects and iterators are live. It checks the uncrossed spread, nonempty levels, side, symbol, price, positive remaining quantities, FIFO endpoints and links, aggregate sums and exact index membership. Expected O(orders + levels) time and constant auxiliary space. Tests call it explicitly to avoid scanning during ordinary matching. Trade ordering and positive fills are checked from event results.
+
+The first valid new order binds the book to its numeric symbol for life, including after it empties. CANCEL events must match. Direct ID operations are scoped to that book. The gateway binds both RPCs to the first requested string (including empty) before order validation and rejects mismatches before allocation. This prevents aliasing under ID 1 but leaves concurrent queue access for 3.3. Ask display now starts at the lowest price.
+
+The baseline commands passed with 3/3 CTest targets and 49/49 cases (36 OrderBook, 6 SPSC, 7 SlabAllocator). `./build-debug/test_order_book --gtest_filter='OrderBook.Invariants*:OrderBook.InvalidEvents*:OrderBook.Symbol*:OrderBook.Display*'` passed 5/5 including deliberate corruption, invalid inputs, symbol isolation and six ask levels. A temporary in-process gRPC smoke test passed same-symbol acceptance and cross-symbol rejection for unary and streaming calls. No sanitizer or benchmark run.
 
 ## 2. Memory management
 
@@ -120,10 +124,9 @@ Update this register with evidence as work progresses.
 
 | Current issue | Target |
 |---|---|
-| Symbol isolation missing and deeper displays show highest asks | 1.5 |
 | Processed pool slots lack safe reclamation | 2.1–2.4 |
 | Concurrent RPC handlers can violate single-producer ownership | 3.3 |
 | Empty trade vector conflates rejection and acceptance without fills. is_filled() cannot distinguish exact reductions from executions | 3.4 |
 | Misleading parser name and incomplete historical event semantics | 4.1–4.3 |
-| Validation and stress coverage incomplete | 1.5, 5 |
+| Differential and stress coverage incomplete | 5 |
 | Existing benchmark methodology unverified | 6–7 |

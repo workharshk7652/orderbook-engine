@@ -10,6 +10,7 @@
 
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <thread>    // std::this_thread::yield
 
 // -------------------------------------------------------
@@ -28,6 +29,15 @@ class OrderBookServiceImpl final
     SlabAllocator<Order, 500'000>* pool_;
     SPSCQueue<Order*, 65536>&      queue_;
 
+    std::once_flag bind_symbol_;
+    std::string symbol_;
+
+    bool accepts_symbol(const std::string& symbol) {
+        // Both RPCs map the same instrument to internal symbol ID 1.
+        std::call_once(bind_symbol_, [&] { symbol_ = symbol; });
+        return symbol == symbol_;
+    }
+
 public:
     OrderBookServiceImpl(
         SlabAllocator<Order, 500'000>* pool,
@@ -39,6 +49,9 @@ public:
         const orderbook::OrderRequest* req,
         orderbook::OrderResponse*      resp) override
     {
+        if (!accepts_symbol(req->symbol()))
+            return {grpc::StatusCode::INVALID_ARGUMENT, "symbol mismatch"};
+
         Order* o = pool_->allocate();
         if (!o) {
             return grpc::Status(
@@ -76,6 +89,9 @@ public:
         uint64_t count = 0;
 
         while (stream->Read(&req)) {
+            if (!accepts_symbol(req.symbol()))
+                return {grpc::StatusCode::INVALID_ARGUMENT, "symbol mismatch"};
+
             Order* o = pool_->allocate();
             if (!o) break;
 
