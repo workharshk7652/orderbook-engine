@@ -10,7 +10,7 @@
 class LobsterParser {
 
 public:
-    static bool parse_row(std::string_view line, Order* out) {
+    static bool parse_row(std::string_view line, OrderEvent* out) {
 
         if(line.empty() || line[0] == 'T') return false;
 
@@ -61,10 +61,8 @@ public:
         auto [p5, ec5] = std::from_chars(p, end, direction);
         if (ec5 != std::errc{}) return false;
 
-        // Fill Order Struct
         out->id = order_id;
         out->quantity = size;
-        out->remaining_qty = size;
         out->price = price;
         out->symbol_id = 1;
         out->timestamp = static_cast<uint64_t>(timestamp_sec * 1e9);

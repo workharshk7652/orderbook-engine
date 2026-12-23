@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow. Append verified results and engineering decisions to [DEVELOPMENT.md](DEVELOPMENT.md) after each completed submodule.
 
-**Next up is 2.2, separating events from resting orders.** Await the next command. Module 2 is in progress. All entries from 2.2 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 2.3, engine-owned slab allocator.** Await the next command. Module 2 is in progress. All entries from 2.3 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -18,7 +18,7 @@ The engine, benchmark and three test executables built. All 3 CTest targets pass
 
 ### Architecture
 
-- src/main.cpp runs the matching thread and requests CPU affinity. Synthetic or historical input and the alternative gRPC path feed order pointers through include/spsc_queue.hpp, a ring with acquire/release publication and separate aligned counters.
+- src/main.cpp runs the matching thread and requests CPU affinity. Synthetic or historical input and the alternative gRPC path feed OrderEvent values through include/order_queue.hpp and include/spsc_queue.hpp, a ring with acquire/release publication and separate aligned counters.
 - include/order.hpp defines a 64-byte aligned Order. include/order_book.hpp holds ordered bid and ask maps with intrusive doubly linked FIFO lists. A hash index maps active IDs to order pointers and price-level iterators. Matching has a single owner. Queue progress guarantees require separate verification.
 - include/slab_allocator.hpp provides an mmap-backed pool with an intrusive free list. src/grpc_gateway.cpp implements the RPCs in proto/order.proto.
 - include/fix_parser.hpp contains LobsterParser for LOBSTER CSV. It currently admits event types 1–3 and provides no FIX protocol support. simulator/market_sim.py generates synthetic data and simulator/feed_engine.py feeds the engine.
@@ -91,9 +91,16 @@ PYTHON
 
 Observed 500,000 sent and processed, zero skipped, 250,000 trades and pool exhaustion. The equal-size alternating pairs leave no resting orders after each pair. This is an exhaustion reproduction, with no timing claim. No sanitizer or allocation profiler ran.
 
+### 2.2. Separate events from resting orders — complete
+
+Synthetic, LOBSTER and RPC producers submit OrderEvent values. Producers can reuse their input after publication. The engine converts each popped value to an independent Order with fresh links and remaining quantity. Only limits need stable slab storage. Market and cancel requests use local storage because add_order never retains them. The benchmark also parses into live events and constructs pooled limits with make. Direct OrderBook callers still own their Order objects.
+
+The event measured 40 bytes here, versus an 8-byte pointer and a 64-byte Order. At 65,536 entries this changes ring payload from 512 KiB to 2.5 MiB. The extra copying removes pointer lifetime coupling. No performance gain is assumed. Main still constructs and deletes the pool. Until reclamation, OrderQueue reserves one of 500,000 admissions per limit, including rejected or immediately filled limits. The RPC submission mutex serializes access to both the admission count and ring, including while waiting for capacity. Concurrent load, backpressure and shutdown remain open.
+
+All baseline commands passed, 3/3 CTest targets and 52/52 cases (36 book, 8 SPSC, 8 allocator). `./build-debug/test_spsc --gtest_filter='SPSC.Order*'` passed 2/2. Synthetic replay processed 100,000 events with 50,000 trades. A CSV smoke test processed four events including cancellation, skipped one header and produced one trade. The 2.1 exhaustion replay again stopped at 500,000 limits and 250,000 trades. A temporary in-process gRPC test checked unary limit and streaming market delivery and symbol rejection. No sanitizer or benchmark measurements.
+
 ### Remaining memory work
 
-- **2.2** Separate incoming events from internal resting objects. Evaluate compact value events for thread handoff and document ownership.
 - **2.3** Give the engine thread exclusive responsibility for allocating and freeing resting orders. Verify the producer needs no shared pool synchronization.
 - **2.4** Recycle filled and cancelled slots once all references are gone. Test rejection, market expiry, exhaustion, sustained reuse and shutdown for leaks and stale references.
 - **2.5** Account for allocations in maps, the hash index, trade vectors and other containers. Measure a defined operation boundary before optimizing or claiming allocation freedom.
@@ -156,10 +163,10 @@ Update this register with evidence as work progresses.
 
 | Current issue | Target |
 |---|---|
-| Processed slots lack safe reclamation, reproduced at 500,000 events | 2.2–2.4 |
-| Free-node and benchmark object lifetimes, alignment and return validation need hardening | 2.3–2.4 |
-| RPC allocator races, ambiguous stream exhaustion and unsafe shutdown | 2.3, 3.3–3.5 |
-| Concurrent RPC handlers can violate single-producer ownership | 3.3 |
+| Limit admissions still exhaust after 500,000 submissions, no slot recycling | 2.3–2.4 |
+| Free-node lifetimes, alignment and return validation need hardening | 2.3–2.4 |
+| Ambiguous stream exhaustion and unsafe shutdown | 3.3–3.5 |
+| Serialized RPC submission needs concurrency and backpressure validation | 3.3 |
 | Empty trade vector conflates rejection and acceptance without fills. is_filled() cannot distinguish exact reductions from executions | 3.4 |
 | Misleading parser name and incomplete historical event semantics | 4.1–4.3 |
 | Differential and stress coverage incomplete | 5 |

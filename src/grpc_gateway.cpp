@@ -11,7 +11,6 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
-#include <thread>    // std::this_thread::yield
 
 // -------------------------------------------------------
 // BidiStream type alias — MUST come after proto headers
@@ -26,8 +25,24 @@ using BidiStream = grpc::ServerReaderWriter<orderbook::OrderResponse, orderbook:
 class OrderBookServiceImpl final
     : public orderbook::OrderBookService::Service {
 
-    SlabAllocator<Order, 500'000>* pool_;
-    SPSCQueue<Order*, 65536>&      queue_;
+    OrderQueue& queue_;
+    std::mutex submit_mutex_;
+
+    bool submit(const orderbook::OrderRequest& req) {
+        OrderEvent event{
+            .id = req.order_id(),
+            .price = req.price(),
+            .timestamp = req.timestamp(),
+            .quantity = req.quantity(),
+            .symbol_id = 1,
+            .side = req.side() == "BUY" ? Side::BUY : Side::SELL,
+            .type = req.type() == "CANCEL" ? OrderType::CANCEL
+                  : req.type() == "MARKET" ? OrderType::MARKET : OrderType::LIMIT
+        };
+        // Admission and publication share single-producer state.
+        std::lock_guard lock(submit_mutex_);
+        return queue_.submit(event);
+    }
 
     std::once_flag bind_symbol_;
     std::string symbol_;
@@ -39,10 +54,7 @@ class OrderBookServiceImpl final
     }
 
 public:
-    OrderBookServiceImpl(
-        SlabAllocator<Order, 500'000>* pool,
-        SPSCQueue<Order*, 65536>&      queue)
-        : pool_(pool), queue_(queue) {}
+    explicit OrderBookServiceImpl(OrderQueue& queue) : queue_(queue) {}
 
     grpc::Status PlaceOrder(
         grpc::ServerContext*           ctx,
@@ -52,28 +64,8 @@ public:
         if (!accepts_symbol(req->symbol()))
             return {grpc::StatusCode::INVALID_ARGUMENT, "symbol mismatch"};
 
-        Order* o = pool_->allocate();
-        if (!o) {
-            return grpc::Status(
-                grpc::StatusCode::RESOURCE_EXHAUSTED,
-                "pool exhausted");
-        }
-
-        new (o) Order{};
-        o->id            = req->order_id();
-        o->quantity      = req->quantity();
-        o->remaining_qty = req->quantity();
-        o->price         = req->price();
-        o->timestamp     = req->timestamp();
-        o->symbol_id     = 1;
-        o->side = (req->side() == "BUY") ? Side::BUY  : Side::SELL;
-        o->type = (req->type() == "CANCEL") ? OrderType::CANCEL
-                : (req->type() == "MARKET")  ? OrderType::MARKET
-                :                              OrderType::LIMIT;
-
-        while (!queue_.push(o)) {
-            std::this_thread::yield();
-        }
+        if (!submit(*req))
+            return {grpc::StatusCode::RESOURCE_EXHAUSTED, "pool exhausted"};
 
         resp->set_order_id(req->order_id());
         resp->set_status("ACCEPTED");
@@ -92,24 +84,7 @@ public:
             if (!accepts_symbol(req.symbol()))
                 return {grpc::StatusCode::INVALID_ARGUMENT, "symbol mismatch"};
 
-            Order* o = pool_->allocate();
-            if (!o) break;
-
-            new (o) Order{};
-            o->id            = req.order_id();
-            o->quantity      = req.quantity();
-            o->remaining_qty = req.quantity();
-            o->price         = req.price();
-            o->timestamp     = req.timestamp();
-            o->symbol_id     = 1;
-            o->side = (req.side() == "BUY") ? Side::BUY  : Side::SELL;
-            o->type = (req.type() == "CANCEL") ? OrderType::CANCEL
-                    : (req.type() == "MARKET")  ? OrderType::MARKET
-                    :                              OrderType::LIMIT;
-
-            while (!queue_.push(o)) {
-                std::this_thread::yield();
-            }
+            if (!submit(req)) break;
 
             count++;
             resp.set_order_id(req.order_id());
@@ -122,15 +97,12 @@ public:
     }
 };
 
-void run_grpc_server(
-    SlabAllocator<Order, 500'000>* pool,
-    SPSCQueue<Order*, 65536>&      queue)
-{
+void run_grpc_server(OrderQueue& queue) {
     std::string address("0.0.0.0:50051");
 
     grpc::reflection::InitProtoReflectionServerBuilderPlugin();
 
-    OrderBookServiceImpl service(pool, queue);
+    OrderBookServiceImpl service(queue);
     
     grpc::ServerBuilder builder;
     builder.AddListeningPort(

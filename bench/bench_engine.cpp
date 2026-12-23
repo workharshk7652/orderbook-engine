@@ -39,7 +39,7 @@ static void load_data() {
 // ---- Benchmark: order parsing only ----
 static void BM_ParseOrder(benchmark::State& state) {
     load_data();
-    Order dummy{};
+    OrderEvent dummy{};
     size_t idx = 0;
     for (auto _ : state) {
         std::string_view sv(g_lines[idx % g_lines.size()]);
@@ -66,17 +66,13 @@ static void BM_FullEngine(benchmark::State& state) {
         );
 
         for (size_t i = 0; i < count; i++) {
-            Order* o = pool.allocate();
-            if (!o) break;
+            OrderEvent event{};
+            if (!LobsterParser::parse_row(g_lines[i], &event)) continue;
 
-            std::string_view sv(g_lines[i]);
-            if (!LobsterParser::parse_row(sv, o)) {
-                pool.deallocate(o);
-                continue;
-            }
+            Order order = event.to_order();
+            Order* o = event.type == OrderType::LIMIT ? pool.make(order) : &order;
+            if (!o) break;
             book.add_order(o);
-            // note: no deallocate after add_order
-            // same as main.cpp — M4 lifecycle
         }
     }
 

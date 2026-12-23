@@ -1,5 +1,9 @@
 
 #include "spsc_queue.hpp"
+#include "order_queue.hpp"
+#include "fix_parser.hpp"
+#include <memory>
+#include <type_traits>
 #include "order.hpp"
 #include <gtest/gtest.h>
 #include <thread>
@@ -109,4 +113,61 @@ TEST(SPSC, ConcurrentProducerConsumer) {
 TEST(SPSC, CapacityCorrect) {
     SPSCQueue<int, 1024> q;
     EXPECT_EQ(q.capacity(), 1024u);
+}
+
+TEST(SPSC, OrderEventSurvivesProducerAndRingReuse) {
+    static_assert(std::is_trivially_copyable_v<OrderEvent>);
+    EXPECT_LT(sizeof(OrderEvent), sizeof(Order));
+
+    SPSCQueue<OrderEvent, 2> queue;
+    OrderEvent event{};
+    ASSERT_TRUE(LobsterParser::parse_row("1.5,1,42,100,500,-1", &event));
+    ASSERT_TRUE(queue.push(event));
+    event = {};
+    auto first = queue.pop();
+    ASSERT_TRUE(first);
+    Order order = first->to_order();
+
+    event.id = 99;
+    event.type = OrderType::MARKET;
+    ASSERT_TRUE(queue.push(event));
+    event.type = OrderType::CANCEL;
+    ASSERT_TRUE(queue.push(event));
+    auto market = queue.pop();
+    auto cancel = queue.pop();
+    ASSERT_TRUE(market && cancel);
+    EXPECT_EQ(market->type, OrderType::MARKET);
+    EXPECT_EQ(cancel->type, OrderType::CANCEL);
+    EXPECT_EQ(order.id, 42u);
+    EXPECT_EQ(order.price, 500);
+    EXPECT_EQ(order.quantity, 100u);
+    EXPECT_EQ(order.remaining_qty, 100u);
+    EXPECT_EQ(order.timestamp, 1500000000u);
+    EXPECT_EQ(order.symbol_id, 1u);
+    EXPECT_EQ(order.type, OrderType::LIMIT);
+    EXPECT_EQ(order.side, Side::SELL);
+    EXPECT_EQ(order.prev, nullptr);
+    EXPECT_EQ(order.next, nullptr);
+}
+
+TEST(SPSC, OrderQueueReservesSlotsOnlyForLimits) {
+    auto queue = std::make_unique<OrderQueue>();
+    OrderEvent event{};
+    event.type = OrderType::LIMIT;
+    for (size_t i = 0; i < ORDER_CAPACITY; ++i) {
+        event.id = i + 1;
+        ASSERT_TRUE(queue->submit(event));
+        auto item = queue->pop();
+        ASSERT_TRUE(item);
+        ASSERT_EQ(item->id, event.id);
+    }
+    EXPECT_FALSE(queue->submit(event));
+    EXPECT_TRUE(queue->empty());
+    for (auto type : {OrderType::CANCEL, OrderType::MARKET}) {
+        event.type = type;
+        ASSERT_TRUE(queue->submit(event));
+        auto item = queue->pop();
+        ASSERT_TRUE(item);
+        EXPECT_EQ(item->type, type);
+    }
 }

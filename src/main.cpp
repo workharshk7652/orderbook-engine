@@ -1,7 +1,7 @@
 
 #include "order.hpp"
 #include "order_book.hpp"
-#include "spsc_queue.hpp"
+#include "order_queue.hpp"
 #include "slab_allocator.hpp"
 #include "fix_parser.hpp" 
 #include "grpc_gateway.hpp" 
@@ -12,7 +12,7 @@
 #include <thread>
 #include <atomic>
 #include <chrono>
-#include <vector>
+#include <stdexcept>
 #include <csignal>
 
 // -------------------------------------------------------
@@ -46,17 +46,8 @@ void pin_thread(std::thread& t, int core_id) {
 // -------------------------------------------------------
 // Shared state between producer and engine thread
 // -------------------------------------------------------
-static constexpr size_t QUEUE_SIZE    = 65536;  // 2^16 slots
-// static constexpr size_t NUM_ORDERS    = 100000; // orders to process
-
-// slab allocator — shared between producer (allocates)
-// and engine (deallocates after order is processed)
-// 1 million Order slots pre-allocated at startup
-static SlabAllocator<Order, 500'000>* order_pool = nullptr;
-
-// The SPSC queue — Order* pointers flow through this
-// Producer writes, engine reads
-SPSCQueue<Order*, QUEUE_SIZE> order_queue;
+static SlabAllocator<Order, ORDER_CAPACITY>* order_pool = nullptr;
+OrderQueue order_queue;
 
 // Signal: producer sets this when done sending
 std::atomic<bool> producer_done{false};
@@ -87,19 +78,16 @@ void producer_fn() {
     if (use_synthetic) {
         // synthetic fallback — same as M3
         for (size_t i = 0; i < 100000; i++) {
-            Order* o = order_pool->allocate();
-            if (!o) break;
-            new (o) Order{};
-            o->id            = i + 1;
-            o->type          = OrderType::LIMIT;
-            o->quantity      = 100;
-            o->remaining_qty = 100;
-            o->timestamp     = i;
-            o->symbol_id     = 1;
-            o->side  = (i % 2 == 0) ? Side::BUY  : Side::SELL;
-            o->price = 180050;
-            while (!order_queue.push(o))
-                std::this_thread::yield();
+            OrderEvent event{
+                .id = i + 1,
+                .price = 180050,
+                .timestamp = i,
+                .quantity = 100,
+                .symbol_id = 1,
+                .side = (i % 2 == 0) ? Side::BUY : Side::SELL,
+                .type = OrderType::LIMIT
+            };
+            if (!order_queue.submit(event)) break;
             sent++;
         }
     } else {
@@ -109,25 +97,16 @@ void producer_fn() {
             if (!line.empty() && line.back() == '\r')
                 line.pop_back();
 
-            Order* o = order_pool->allocate();
-            if (!o) {
-                std::cerr << "[producer] pool exhausted "
-                          << "after " << sent << " orders\n";
-                break;
-            }
-
-            new (o) Order{};
-
-            if (!LobsterParser::parse_row(
-                    std::string_view(line), o)) {
-                // skip header / unsupported rows
-                order_pool->deallocate(o);
+            OrderEvent event{};
+            if (!LobsterParser::parse_row(line, &event)) {
                 skipped++;
                 continue;
             }
 
-            while (!order_queue.push(o))
-                std::this_thread::yield();
+            if (!order_queue.submit(event)) {
+                std::cerr << "[producer] pool exhausted after " << sent << " orders\n";
+                break;
+            }
             sent++;
         }
     }
@@ -148,16 +127,12 @@ void engine_fn() {
         auto item = order_queue.pop();
 
         if (item.has_value()) {
-            Order* o = *item;
-
-            auto result = book.add_order(o);
-            trades   += result.size();
+            Order order = item->to_order();
+            // Only limits can outlive this iteration.
+            Order* o = item->type == OrderType::LIMIT ? order_pool->make(order) : &order;
+            if (!o) throw std::logic_error("missing reserved order slot");
+            trades += book.add_order(o).size();
             processed++;
-
-            // return slot to pool after processing
-            // order is done — memory reusable
-            // order_pool->deallocate(o);
-
         } else {
             if (shutdown_requested.load(std::memory_order_acquire)
                 && order_queue.empty()) {
@@ -186,7 +161,7 @@ int main(int argc, char* argv[]) {
     std::signal(SIGINT, signal_handler);
     std::signal(SIGTERM, signal_handler);
 
-    order_pool = new SlabAllocator<Order, 500'000>();
+    order_pool = new SlabAllocator<Order, ORDER_CAPACITY>();
 
     // ---- mode detection ----
     bool grpc_mode = false;
@@ -210,7 +185,7 @@ int main(int argc, char* argv[]) {
 
         // run gRPC server in separate thread
         std::thread grpc_thread([&](){
-            run_grpc_server(order_pool, order_queue);
+            run_grpc_server(order_queue);
         });
 
         // wait for Ctrl+C

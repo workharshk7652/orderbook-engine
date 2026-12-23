@@ -137,3 +137,19 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** The Debug engine exhausted 500,000 slots after 250,000 trades from 500,002 offered submissions. All 50 tests passed, including 8 allocator cases.
 
 **Limitations** Reclamation, free-node construction, benchmark construction, concurrent access and shutdown remain open. No sanitizer or performance measurements were taken.
+
+## 2.2. Separate events from resting orders
+
+**Objective** Let the producer release its input immediately after publication without affecting the book.
+
+**Previous implementation** The CSV, synthetic and RPC paths allocated linked Order objects and queued their addresses. Even a cancellation consumed a slab slot.
+
+**Solution** Publish a trivially copyable OrderEvent by value. The consumer initializes remaining quantity and links. Only limits receive stable pool storage. A temporary admission count preserves the limit capacity bound. RPC handlers serialize submission because they share that count and a single-producer ring.
+
+**Technical takeaway** A 40-byte event separates lifetimes at the cost of more copying and a larger ring payload (2.5 MiB versus 512 KiB here). The 64-byte resting layout stays unchanged.
+
+**Example** A producer can overwrite its parsed sell event with a cancellation while the original order remains linked at its price.
+
+**Results** All 52 cases passed, including two new queue tests. Synthetic replay processed 100,000 events with 50,000 trades. CSV and in-process RPC smoke checks passed.
+
+**Limitations** Main still owns the slab. Without recycling, 500,000 limit submissions exhaust admission even when every pair trades. No latency or concurrent load measurements were taken.
