@@ -1,0 +1,123 @@
+# Development log
+
+Entries through Module 1 were reconstructed from Git history, the roadmap and recorded test runs. The first verified baseline already included 1.1–1.3. Test counts below cover all three suites unless stated otherwise. Complexity estimates describe algorithmic work. No latency or throughput measurements were recorded for these modules.
+
+## 0. Reproducible baseline
+
+**Objective** Establish a repeatable starting point for subsequent changes.
+
+**Previous implementation** The project had CMake targets and tests, but the legacy CV test count was stale.
+
+**Solution** Record the WSL2, C++20 and CMake Debug setup, commands and suite counts in the [roadmap](ROADMAP.md). Commit `f79008f` captured the workflow after verification at `9d48271`.
+
+**Technical takeaway** CTest counts registered executables here. GoogleTest counts individual cases. Running an executable again repeats those cases.
+
+**Results** The engine, benchmark and tests built. All three targets passed, with 17 book, 6 queue and 7 allocator cases (30 total).
+
+**Limitations** Debug correctness runs provide no release performance or sanitizer evidence.
+
+## 1.1. Validate incoming orders · 5ec9c09
+
+**Objective** Prevent invalid submissions from changing active state.
+
+**Previous implementation** A duplicate ID could overwrite the hash entry while the original order remained in its FIFO.
+
+**Solution** Validate the pointer, supported type, side, price and quantity fields and reject active IDs before inserting or matching a new order. Handle cancellation separately.
+
+**Technical takeaway** One expected O(1) ID lookup protects the correspondence between the index and FIFO. IDs become reusable after removal.
+
+**Results** Duplicate ID, zero quantity and invalid price tests passed in the 30-case baseline.
+
+**Limitations** An empty trade vector alone cannot identify a rejection. No separate run count was recorded for this commit.
+
+## 1.2. Match before inserting · 0d63a68
+
+**Objective** Avoid creating resting state for orders that execute immediately.
+
+**Previous implementation** Every submission joined its own price level and ID index before matching, even on a full fill.
+
+**Solution** Sweep the best opposing prices in FIFO order. Execute at the resting price, use the incoming timestamp and insert only a limit remainder.
+
+**Technical takeaway** A full fill skips incoming map and index insertion. A residual can still require O(log P) work for P levels.
+
+**Example** A buy for 200 consumes 100 at 500 and 50 at 501. With a limit of 501, the remaining 50 rest at 501.
+
+**Results** Buy and sell sweep tests passed in the 30-case baseline.
+
+**Limitations** No separate historical test count or measured speedup is available.
+
+## 1.3. Index price levels for cancellation · 9d48271
+
+**Objective** Remove the second lookup on cancellation.
+
+**Previous implementation** The ID index yielded an order pointer, then the engine searched the price tree in O(log P).
+
+**Solution** Store the price-map iterator alongside the pointer in the ID index. Unlink through intrusive FIFO links and erase an empty level by iterator.
+
+**Technical takeaway** Map insertion preserves iterators. Erasing a level invalidates its iterator, so remove the final indexed order first. Expected amortized cancellation is O(1), with extra storage per index entry.
+
+**Results** All 30 baseline cases passed, including cancellation within a FIFO, level recreation and growth by 4,096 orders. Order size remained 64 bytes.
+
+**Limitations** Hash lookup has no constant worst-case guarantee. Resting pointers still depend on caller-managed lifetimes.
+
+## 1.4A. Market orders and aggregate quantities · 8e76cd0
+
+**Objective** Execute market orders and handle levels larger than a single 32-bit quantity.
+
+**Previous implementation** The book rejected markets and the sum of valid quantities could wrap at 32 bits.
+
+**Solution** Share the matching loop, apply the price bound only to limits and expire market remainders without indexing them. Widen level totals to uint64_t.
+
+**Technical takeaway** Both order types follow the same price-time rules. Keeping individual quantities at 32 bits preserves the order layout.
+
+**Example** A market sell for 50 finds bids for 30. The other 20 remain reportable and never rest.
+
+**Results** Four new cases failed before the change and passed afterward. All 34 cases passed, including a total above UINT32_MAX.
+
+**Limitations** Expiry has no distinct response status.
+
+## 1.4B. Partial cancellation · 39b01a9
+
+**Objective** Reduce outstanding size without losing priority.
+
+**Previous implementation** Cancellation always removed the entire order.
+
+**Solution** An optional reduction distinguishes an omitted amount from zero. Reject unknown IDs, zero and excess amounts. Decrement the order and level together, unlinking only on full removal.
+
+**Technical takeaway** Updating in place preserves FIFO and expected amortized O(1) cancellation.
+
+**Example** Reducing the first of two bids sized 100 and 50 by 40 leaves 60 ahead of 50 and a total of 110.
+
+**Results** Eight cancellation-filtered tests and all 38 cases passed.
+
+**Limitations** ID-only cancellation preserves the unexecuted quantity. An exact explicit reduction leaves zero, so is_filled() alone cannot distinguish cancellation from execution.
+
+## 1.4C. Amend limit orders · 7651e56
+
+**Objective** Define priority and execution rules for changing a live order.
+
+**Previous implementation** Partial cancellation could only reduce size.
+
+**Solution** Treat quantity as the new outstanding target. Keep priority for reductions, move increases to the tail and resubmit price changes with the amendment timestamp. An empty optional signals rejection.
+
+**Technical takeaway** Same-price changes take expected O(1). Repricing reuses the matcher and may execute before the remainder joins the new queue.
+
+**Example** After a fill leaves 30 of 100, an amendment to 40 is an increase and loses priority.
+
+**Results** Six amendment tests and all 44 cases passed, including crossing, residuals and ID reuse.
+
+**Limitations** These are project-specific exchange rules. Repricing has no transactional rollback on allocation failure.
+
+## 1.5. Book invariants and symbol isolation · 366d4f5
+
+**Objective** Detect inconsistent state between events, prevent cross-symbol matching and display the best asks.
+
+**Previous implementation** No whole-book consistency check existed. The gateway collapsed all symbols to ID 1, and deep displays selected the highest asks.
+
+**Solution** Check the spread, FIFO links, level sums and index membership explicitly in tests. Bind the book to its first valid numeric symbol and both RPC methods to the first requested string. Display the five lowest asks.
+
+**Technical takeaway** The diagnostic scan takes expected O(N + P) time for N orders and P levels with constant extra space. Explicit calls keep the scan off the matching path.
+
+**Results** Five focused tests and all 49 cases passed (36 book, 6 queue, 7 allocator). A temporary in-process RPC test verified symbol rejection on both methods.
+
+**Limitations** The checker requires live pointers and iterators. Gateway binding precedes validation and accepts an empty first symbol. Concurrent RPC producers still require sequencing.
