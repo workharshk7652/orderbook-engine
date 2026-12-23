@@ -282,6 +282,8 @@ public:
 
     private:
 
+    friend struct DifferentialBookCheck;
+
     using PriceMap = std::map<int64_t, PriceLevel>;
 
     struct OrderEntry {

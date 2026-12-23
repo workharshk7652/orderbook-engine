@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow. Append verified results and engineering decisions to [DEVELOPMENT.md](DEVELOPMENT.md) after each completed submodule.
 
-**Next up is 5.2, randomized differential testing.** Await the next command. All entries from 5.2 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 5.3, edge cases and stress tests.** Await the next command. All entries from 5.3 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -292,7 +292,18 @@ g++ -std=c++20 -Wall -Wextra -Wpedantic -g -O1 -fno-omit-frame-pointer -fsanitiz
 
 Both passed 10/10 without diagnostics after rerunning ASan outside sandbox tracing for LeakSanitizer. The reference model is single-threaded and intended for small test cases. No benchmark or randomized production comparison in this step.
 
-- **5.2** Compare trades, remaining orders, levels and quantities after seeded randomized events. Preserve reproducible failing sequences.
+### 5.2. Randomized differential testing — complete
+
+Run `./build-debug/test_differential` or replay a single case with `./build-debug/test_differential --gtest_filter='*/Seed42'`. Eight mt19937 seeds (1, 17, 42, 101, 2025, 65537, 123456789, 3735928559) generate 10,000 operations each. A 16-slot pool makes capacity rejections observable. New IDs follow step numbers. Known IDs come from the reference book, independent of production state.
+
+After each operation, compare the applicable outcome, rejection reason, remaining quantity and ordered trade fields. A test friend checks both sides, 64-bit level totals, every FIFO entry and its terms against the model. Also verify production invariants and slab occupancy. Legacy trade-only APIs and is_filled() cannot distinguish all outcomes. Comparisons use process_event for submissions and the direct API results for reductions and amendments.
+
+The first assertion mismatch reports the seed, one-based step and last operation. The full prefix goes to orderbook-seed-<seed>-step-<step>.txt in the GoogleTest temporary directory or to the log if creation fails. Actions 0, 1 and 2 mean event, quantity cancellation and modification respectively. In a temporary build, raising execution prices by one produced the same mismatch twice at seed 42 step 14 (101 versus 100). The saved prefix and fallback log matched byte for byte.
+
+Debug baseline passed 11/11 targets and 132 cases. All 80,000 operations matched. A temporary instrumented run counted 59,869 event submissions including ID-only cancellations, 7,974 reductions and 12,157 amendments. All six event statuses occurred, including 19,594 rejections (8,842 capacity). No performance benchmark. These seeds exercise bounded single-threaded workloads.
+
+All eight seeds also passed a focused UBSan run using `g++ -std=c++20 -g -O1 -fsanitize=undefined -fno-sanitize-recover=all -Iinclude tests/test_differential.cpp -lgtest_main -lgtest -pthread -o /tmp/differential52 && /tmp/differential52`.
+
 - **5.3** Stress cancellation, amendments, duplicates, extreme quantities, empty books, partial fills, exhaustion and sustained reuse.
 - **5.4** Run ASan, UBSan and TSan in appropriate separate builds. Record commands, test counts, seeds, findings and limitations. Clean runs cannot prove correctness.
 
@@ -333,6 +344,5 @@ Update this register with evidence as work progresses.
 | Current issue | Target |
 |---|---|
 | Resolve gRPC and protobuf transport TSan reports with instrumented dependencies | 5.4 |
-| Legacy trade-only APIs and is_filled() still lack lifecycle detail. Use process_event for outcomes | 5.2 |
-| Differential and stress coverage incomplete | 5 |
+| Dedicated edge cases and sustained stress coverage pending | 5.3 |
 | Existing benchmark methodology unverified | 6–7 |

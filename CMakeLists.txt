@@ -87,7 +87,11 @@ target_link_libraries(test_historical_book GTest::GTest GTest::Main Threads::Thr
 add_executable(test_reference_matcher tests/test_reference_matcher.cpp)
 target_link_libraries(test_reference_matcher GTest::GTest GTest::Main Threads::Threads)
 
+add_executable(test_differential tests/test_differential.cpp)
+target_link_libraries(test_differential GTest::GTest GTest::Main Threads::Threads)
+
 enable_testing()
+add_test(NAME DifferentialTests COMMAND test_differential)
 add_test(NAME ReferenceMatcherTests COMMAND test_reference_matcher)
 add_test(NAME HistoricalBookTests COMMAND test_historical_book)
 add_test(NAME LobsterParserTests COMMAND test_lobster_parser)

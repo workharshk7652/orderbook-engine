@@ -361,3 +361,19 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** All 124 cases passed. Ten reference cases also passed separate ASan and UBSan builds.
 
 **Limitations** Hand-calculated examples cannot establish equivalence. Seeded differential testing follows in 5.2.
+
+## 5.2. Randomized differential testing
+
+**Objective** Detect the first operation where the pooled matcher diverges from the independent model.
+
+**Previous implementation** Both books passed separate examples. A wrong FIFO position could remain invisible until a later trade.
+
+**Solution** Apply each seeded operation to both books. Compare outcomes, fills, every resting order in FIFO order, level totals and slab usage. Check invariants and preserve the failing prefix for replay.
+
+**Technical takeaway** Sampling live IDs from the model keeps the generator independent of production errors. Scanning N reference orders for each of L levels costs O(NL) for FIFO comparisons. The 16-slot test book keeps this affordable.
+
+**Example** A temporary one-unit execution price error failed twice at seed 42, step 14. Both 14-operation traces were identical.
+
+**Results** Eight seeds matched across 80,000 operations. All 132 cases passed and focused UBSan passed 8/8.
+
+**Limitations** Finite seeds and a small pool cannot establish equivalence across all workloads. The harness exercises single-threaded matching.
