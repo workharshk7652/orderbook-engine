@@ -2,7 +2,7 @@
 
 Personal portfolio project for HFT, quant developer and C++ systems interviews. Preserve working functionality and prioritize correctness, simplicity, measurable performance and interview relevance. Fix confirmed memory safety, race and matching bugs. Avoid production feature expansion, unnecessary abstractions, exhaustive edge cases and large refactors. Follow [AGENTS.md](AGENTS.md) and update [DEVELOPMENT.md](DEVELOPMENT.md) after each submodule.
 
-**Next up is Module 7.1, parser benchmarks.** Await the next command. Modules 7–8 are pending. Keep checks practical, reuse completed results and report significant blockers after limited investigation.
+**Next up is Module 7.2, allocator benchmarks.** Await the next command. Modules 7–8 are pending. Keep checks practical, reuse completed results and report significant blockers after limited investigation.
 
 ## 0. Reproducible baseline — complete
 
@@ -357,7 +357,23 @@ All 12 Debug CTest targets passed (140 cases). The two added replay cases verify
 
 ## 7. Focused benchmarks
 
-- **7.1 Parser** Measure rows per second on a documented input with validated output.
+### 7.1. Parser throughput — complete
+
+Run from the repository root with the local AAPL ten-level message CSV from Module 4.3. SHA-256 is `e2cf587b27636dd6e041e4cb1c254195280232e79e3c2454f18476747740748b`. The benchmark scans all physical rows in order and keeps the parsed value observable. File I/O, preloading and the validation pass occur before timing. Results include the number of input rows and successfully parsed rows.
+
+```sh
+cmake --build build-release --target bench_engine -j4
+LOBSTER_MESSAGE_FILE=data/AAPL_2012-06-21_34200000_57600000_message_10.csv \
+    taskset -c 2 ./build-release/bench_engine --benchmark_filter='^BM_ParseOrder' \
+    --benchmark_min_time=0.5s --benchmark_min_warmup_time=0.25 --benchmark_repetitions=5 \
+    --benchmark_out=/tmp/parser71.json --benchmark_out_format=json
+```
+
+Release parser built with GCC 12.4 and -O2, pinned to logical CPU 2 on a Ryzen 7 5800H under WSL2. Five runs measured 5.964, 6.144, 6.314, 6.363 and 6.281 million rows/s in run order. Median was 6.281 million rows/s with 10 timed passes of 400,391 rows per run. The installed Google Benchmark library emitted its Debug-build warning. This measures repeated in-memory scans. Per-row latency percentiles were outside this measurement.
+
+An independent Python Decimal and integer comparison matched all six fields across 400,391 rows. A mixed fixture counted three physical rows and one valid row. Missing input produced an error. The Debug build and all 12 CTest targets passed (140 cases), including seven parser cases.
+
+### Remaining benchmarks
 - **7.2 Allocator** Compare standard and slab allocation under equivalent lifetimes.
 - **7.3 SPSC** Measure producer-to-consumer throughput and latency under a stated load.
 - **7.4 Cancellation** Measure successful cancellation cost at documented book sizes.

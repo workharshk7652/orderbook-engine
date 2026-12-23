@@ -5,6 +5,8 @@
 #include "lobster_parser.hpp"
 
 #include <benchmark/benchmark.h>
+#include <cstdlib>
+#include <iostream>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -36,19 +38,27 @@ static void load_data() {
     g_loaded = true;
 }
 
-// ---- Benchmark: order parsing only ----
+static std::vector<std::string> parser_rows;
+static size_t parser_valid_rows = 0;
+
 static void BM_ParseOrder(benchmark::State& state) {
-    load_data();
-    size_t idx = 0;
-    for (auto _ : state) {
-        std::string_view sv(g_lines[idx % g_lines.size()]);
-        auto message = LobsterParser::parse_row(sv);
-        benchmark::DoNotOptimize(message);
-        idx++;
+    if (parser_rows.empty()) {
+        state.SkipWithError("Set LOBSTER_MESSAGE_FILE to a nonempty message CSV");
+        return;
     }
-    state.SetItemsProcessed(state.iterations());
+
+    // Each iteration scans the same preloaded rows in file order.
+    for (auto _ : state) {
+        for (const auto& row : parser_rows) {
+            auto message = LobsterParser::parse_row(row);
+            benchmark::DoNotOptimize(message);
+        }
+    }
+    state.SetItemsProcessed(state.iterations() * parser_rows.size());
+    state.counters["input_rows"] = parser_rows.size();
+    state.counters["valid_rows"] = parser_valid_rows;
 }
-BENCHMARK(BM_ParseOrder);
+BENCHMARK(BM_ParseOrder)->UseRealTime();
 
 // ---- Benchmark: full engine — parse + match ----
 static void BM_FullEngine(benchmark::State& state) {
@@ -80,4 +90,28 @@ static void BM_FullEngine(benchmark::State& state) {
 }
 BENCHMARK(BM_FullEngine)->Arg(1000)->Arg(10000)->Arg(50000);
 
-BENCHMARK_MAIN();
+int main(int argc, char** argv) {
+    benchmark::Initialize(&argc, argv);
+    if (benchmark::ReportUnrecognizedArguments(argc, argv)) return 1;
+
+    if (const char* path = std::getenv("LOBSTER_MESSAGE_FILE")) {
+        std::ifstream input(path);
+        if (!input) {
+            std::cerr << "Cannot open LOBSTER_MESSAGE_FILE at " << path << '\n';
+            return 1;
+        }
+        std::string row;
+        while (std::getline(input, row)) {
+            if (LobsterParser::parse_row(row)) ++parser_valid_rows;
+            parser_rows.push_back(row);
+        }
+        if (input.bad() || !input.eof() || parser_rows.empty()) {
+            std::cerr << "Cannot read a nonempty LOBSTER_MESSAGE_FILE at " << path << '\n';
+            return 1;
+        }
+        benchmark::AddCustomContext("parser_input", path);
+    }
+
+    benchmark::RunSpecifiedBenchmarks();
+    benchmark::Shutdown();
+}

@@ -423,3 +423,17 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** All 140 Debug cases passed. Three Release runs each measured 199,000 completions with zero rejections. Back-to-back clock readings measured 50 ns at p50.
 
 **Limitations** The instrumented rate and latency describe an unpaced replay. Samples cover the start of the measured window. Instrumentation adds clock reads, sample writes and a timestamp to the queue payload.
+
+## 7.1. Measure parser throughput
+
+**Objective** Measure LOBSTER parser throughput on a verified historical input.
+
+**Previous implementation** The parser benchmark could silently substitute synthetic rows and did not report successful parses.
+
+**Solution** Require an explicit input for parser timing. Preload rows and validate outside the timed loop. Scan the whole input sequentially and report consumed rows and valid parses.
+
+**Technical takeaway** One timed iteration covers a full pass, which amortizes harness overhead. It measures parsing and row traversal over in-memory strings.
+
+**Results** Median 6.281 million rows/s across five pinned Release runs (range 5.964–6.363 million). An independent check matched all six fields on 400,391 rows. All 140 Debug cases passed.
+
+**Limitations** Results describe one file and WSL2 host. The installed benchmark library reported a Debug build. The timed loop excludes disk I/O and does not sample individual row latency.
