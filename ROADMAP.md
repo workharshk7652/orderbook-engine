@@ -2,7 +2,7 @@
 
 Personal portfolio project for HFT, quant developer and C++ systems interviews. Preserve working functionality and prioritize correctness, simplicity, measurable performance and interview relevance. Fix confirmed memory safety, race and matching bugs. Avoid production feature expansion, unnecessary abstractions, exhaustive edge cases and large refactors. Follow [AGENTS.md](AGENTS.md) and update [DEVELOPMENT.md](DEVELOPMENT.md) after each submodule.
 
-**Next up is Module 7.3, SPSC benchmarks.** Await the next command. Modules 7–8 are pending. Keep checks practical, reuse completed results and report significant blockers after limited investigation.
+**Next up is Module 7.4, cancellation benchmarks.** Await the next command. Modules 7–8 are pending. Keep checks practical, reuse completed results and report significant blockers after limited investigation.
 
 ## 0. Reproducible baseline — complete
 
@@ -393,8 +393,26 @@ Same WSL2 host, CPU 2, GCC 12.4 and -O2 as 7.1. Each cell reports median million
 
 The slab delivered 5.44× and 5.29× the median throughput for these workloads. The ns/pair figures are reciprocals of aggregate throughput. Individual-operation latency and pool setup cost were outside this measurement. The installed Google Benchmark library reported a Debug build. All configurations passed their checksum and slab drain checks. All 12 allocator cases and all 140 Debug cases passed.
 
+### 7.3. SPSC throughput and latency — complete
+
+The Linux benchmark uses the existing 65,536-slot OrderQueue and a fixed limit event with sequential IDs. The producer submits at maximum rate, yielding when full. The consumer polls and checks every ID in order. Two passes each warm up with 100,000 events and count 2 million subsequent dequeues. Throughput uses steady-clock wall time between the warm-up and final dequeue without per-event timestamps. The latency pass times every 32nd measured event from the first enqueue attempt to observation after dequeue. This includes enqueue retries, queue residence and clock-read overhead.
+
+```sh
+cmake --build build-release --target bench_spsc -j4
+for run in 1 2 3 4 5; do timeout 15s taskset -c 0,2 ./build-release/bench_spsc; done
+```
+
+Same WSL2 host and GCC 12.4 -O2 build as 7.1. The producer ran on logical CPU 0 and consumer on CPU 2, from distinct reported sibling sets. Each latency pass collected 62,500 samples. These are per-run percentiles, with medians calculated across the five runs.
+
+| Metric | Median across runs | Range |
+|---|---:|---:|
+| Throughput | 20.16M events/s | 19.79–36.74M events/s |
+| p50 latency | 412 ns | 411 ns–32.32 µs |
+| p99 latency | 247.14 µs | 104.02 µs–1.45 ms |
+
+Throughput by run was 20.1635, 19.7937, 36.7372, 19.8825 and 20.2361 million events/s. The p50 values by run were 412, 32,321, 601, 411 and 411 ns. The p99 values were 104,018, 1,450,577, 250,155, 247,135 and 127,052 ns. Queue buildup and scheduling can affect these busy-loop results. The run measures the queue path without parsing or matching. A one-CPU mask was rejected as expected. All FIFO checks passed across 21 million dequeues, including warm-up, in ten passes. All 12 queue tests and 140 Debug cases passed.
+
 ### Remaining benchmarks
-- **7.3 SPSC** Measure producer-to-consumer throughput and latency under a stated load.
 - **7.4 Cancellation** Measure successful cancellation cost at documented book sizes.
 - **7.5 End to end** Measure throughput and latency across the chosen engine path. Distinguish events, rejections and trades.
 

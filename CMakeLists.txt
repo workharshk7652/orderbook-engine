@@ -51,6 +51,10 @@ target_link_libraries(engine grpc_gateway)
 
 # ---- benchmark binary ----
 add_executable(measure_allocations bench/measure_allocations.cpp)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(bench_spsc bench/bench_spsc.cpp)
+    target_link_libraries(bench_spsc PRIVATE Threads::Threads)
+endif()
 
 find_package(benchmark QUIET)
 if(benchmark_FOUND)

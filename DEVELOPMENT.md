@@ -451,3 +451,17 @@ Entries through Module 1 were reconstructed from Git history, the roadmap and re
 **Results** Median throughput was 36.23 vs 6.66 million pairs/s for 64 live orders and 33.73 vs 6.37 million for 4,096, slab and standard respectively. All 140 Debug cases passed.
 
 **Limitations** This measures warm, single-threaded reuse on WSL2 with two batch sizes. It excludes matcher work, tail latency and slab startup.
+
+## 7.3. Benchmark SPSC transfer
+
+**Objective** Measure event handoff rate and latency between pinned producer and consumer threads.
+
+**Previous implementation** Queue tests verified ordering and drain behavior. Engine metrics mixed handoff with matching work.
+
+**Solution** Drive the existing OrderQueue with sequential IDs. Verify every dequeue. Time a throughput pass and sample every 32nd event in a second pass, each after warm-up.
+
+**Technical takeaway** A full queue creates backpressure before publication. Timestamping the first attempt captures retries as well as queue residence.
+
+**Results** Median throughput was 20.16 million events/s across five runs. Median run p99 latency was 247.14 µs with substantial run-to-run variation. All 140 Debug cases passed.
+
+**Limitations** This is unpaced, single-producer load on WSL2. Latency includes probe overhead and depends on backlog and scheduling.
