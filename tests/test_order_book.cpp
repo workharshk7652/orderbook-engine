@@ -506,3 +506,130 @@ TEST(OrderBook, CancelEventRemovesRemainingOrderAfterReduction) {
     EXPECT_EQ(bid.remaining_qty, 70u);
     EXPECT_FALSE(book.cancel_order(bid.id));
 }
+
+TEST(OrderBook, ModifyReductionKeepsPriorityAfterFill) {
+    OrderBook book;
+    Order a = make_order(1, Side::BUY, 500, 100, 10);
+    Order b = make_order(2, Side::BUY, 500, 40, 20);
+    Order sell = make_order(3, Side::SELL, 500, 60);
+    book.add_order(&a);
+    book.add_order(&b);
+    book.add_order(&sell);
+
+    auto result = book.modify_order(1, 500, 30, 30);
+    ASSERT_TRUE(result);
+    EXPECT_TRUE(result->empty());
+    EXPECT_EQ(a.timestamp, 10u);
+    EXPECT_EQ(a.remaining_qty, 30u);
+
+    Order next = make_order(4, Side::SELL, 500, 35);
+    auto trades = book.add_order(&next);
+    ASSERT_EQ(trades.size(), 2u);
+    EXPECT_EQ(trades[0].buy_order_id, 1u);
+    EXPECT_EQ(trades[0].quantity, 30u);
+    EXPECT_EQ(b.remaining_qty, 35u);
+    EXPECT_FALSE(book.cancel_order(1));
+}
+
+TEST(OrderBook, ModifyIncreaseMovesBehindExistingOrders) {
+    OrderBook book;
+    Order a = make_order(1, Side::SELL, 500, 100, 10);
+    Order b = make_order(2, Side::SELL, 500, 20, 20);
+    book.add_order(&a);
+    book.add_order(&b);
+    ASSERT_TRUE(book.cancel_order(1, 70));
+
+    ASSERT_TRUE(book.modify_order(1, 500, 40, 30));
+    EXPECT_EQ(a.timestamp, 30u);
+    EXPECT_EQ(a.quantity, 40u);
+    testing::internal::CaptureStdout();
+    book.print_book();
+    EXPECT_NE(testing::internal::GetCapturedStdout().find("qty=60\n"), std::string::npos);
+
+    Order buy = make_order(3, Side::BUY, 500, 25);
+    auto trades = book.add_order(&buy);
+    ASSERT_EQ(trades.size(), 2u);
+    EXPECT_EQ(trades[0].sell_order_id, 2u);
+    EXPECT_EQ(trades[1].sell_order_id, 1u);
+    EXPECT_EQ(a.remaining_qty, 35u);
+    EXPECT_TRUE(book.cancel_order(1));
+}
+
+TEST(OrderBook, ModifyPriceJoinsTailOfDestinationLevel) {
+    OrderBook book;
+    Order a = make_order(1, Side::BUY, 501, 50, 10);
+    Order b = make_order(2, Side::BUY, 500, 20, 20);
+    book.add_order(&a);
+    book.add_order(&b);
+    auto result = book.modify_order(1, 500, 30, 30);
+    ASSERT_TRUE(result);
+    EXPECT_TRUE(result->empty());
+    EXPECT_EQ(a.price, 500);
+    EXPECT_EQ(a.timestamp, 30u);
+
+    Order sell = make_order(3, Side::SELL, 500, 25);
+    auto trades = book.add_order(&sell);
+    ASSERT_EQ(trades.size(), 2u);
+    EXPECT_EQ(trades[0].buy_order_id, 2u);
+    EXPECT_EQ(trades[1].buy_order_id, 1u);
+    EXPECT_EQ(a.remaining_qty, 25u);
+    EXPECT_TRUE(book.cancel_order(1));
+}
+
+TEST(OrderBook, ModifyPriceCrossesAndRestsResidual) {
+    OrderBook book;
+    Order ask = make_order(1, Side::SELL, 510, 50);
+    Order bid = make_order(2, Side::BUY, 505, 30);
+    book.add_order(&ask);
+    book.add_order(&bid);
+
+    auto trades = book.modify_order(1, 500, 40, 100);
+    ASSERT_TRUE(trades);
+    ASSERT_EQ(trades->size(), 1u);
+    EXPECT_EQ(trades->front().price, 505);
+    EXPECT_EQ(trades->front().timestamp, 100u);
+    EXPECT_EQ(trades->front().quantity, 30u);
+    EXPECT_EQ(ask.remaining_qty, 10u);
+    EXPECT_FALSE(book.cancel_order(2));
+
+    Order next = make_order(3, Side::BUY, 500, 10);
+    auto fills = book.add_order(&next);
+    ASSERT_EQ(fills.size(), 1u);
+    EXPECT_EQ(fills[0].sell_order_id, 1u);
+    EXPECT_EQ(fills[0].price, 500);
+    EXPECT_FALSE(book.cancel_order(1));
+}
+
+TEST(OrderBook, ModifyPriceFullFillReleasesID) {
+    OrderBook book;
+    Order bid = make_order(1, Side::BUY, 490, 10);
+    Order ask = make_order(2, Side::SELL, 500, 20);
+    book.add_order(&bid);
+    book.add_order(&ask);
+    auto trades = book.modify_order(1, 501, 10, 100);
+    ASSERT_TRUE(trades);
+    ASSERT_EQ(trades->size(), 1u);
+    EXPECT_TRUE(bid.is_filled());
+    EXPECT_FALSE(book.cancel_order(1));
+    Order replacement = make_order(1, Side::BUY, 500, 10);
+    EXPECT_EQ(book.add_order(&replacement).size(), 1u);
+}
+
+TEST(OrderBook, ModifyInvalidAndUnchangedRequestsPreserveBook) {
+    OrderBook book;
+    Order a = make_order(1, Side::BUY, 500, 20, 10);
+    Order b = make_order(2, Side::BUY, 500, 10, 20);
+    book.add_order(&a);
+    book.add_order(&b);
+    EXPECT_FALSE(book.modify_order(99, 500, 10, 30));
+    EXPECT_FALSE(book.modify_order(1, 0, 10, 30));
+    EXPECT_FALSE(book.modify_order(1, 501, 0, 30));
+    EXPECT_EQ(a.price, 500);
+    EXPECT_EQ(a.remaining_qty, 20u);
+    ASSERT_TRUE(book.modify_order(1, 500, 20, 30));
+    EXPECT_EQ(a.timestamp, 10u);
+    Order sell = make_order(3, Side::SELL, 500, 20);
+    auto trades = book.add_order(&sell);
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].buy_order_id, 1u);
+}

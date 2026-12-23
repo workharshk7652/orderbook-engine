@@ -2,7 +2,7 @@
 
 Improve the existing engine into a correct, efficient system with reproducible evidence for engineering interviews. Follow [AGENTS.md](AGENTS.md) for the one-submodule workflow.
 
-**Next up is 1.4C, order amendments.** Await the next command. Module 1 is in progress. All entries from 1.4C onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
+**Next up is 1.5, book invariants.** Await the next command. Module 1 is in progress. All entries from 1.5 onward are pending unless explicitly marked complete. Each entry defines its acceptance criteria in addition to the shared build, test, review and reporting requirements.
 
 ## 0. Reproducible baseline — complete
 
@@ -42,9 +42,13 @@ All four new cases failed before implementation and passed afterward with `./bui
 
 Four new tests cover priority, totals, validation after a fill, exact removal, ID reuse and legacy event handling. `./build-debug/test_order_book --gtest_filter='OrderBook.*Cancel*'` passed 8/8. All three baseline commands passed with 3/3 CTest targets and 38/38 cases (25 OrderBook, 6 SPSC, 7 SlabAllocator). No sanitizer or benchmark run.
 
-### 1.4C. Amendments
+### 1.4C. Amendments — complete
 
-Document the simplified exchange policy. Quantity reductions retain priority, increases lose priority and repricing loses priority and may execute immediately. Test each path against FIFO, price maps and ID index, including residuals.
+Our simplified exchange policy uses `modify_order(id, price, quantity, timestamp)` with an absolute target for outstanding quantity. Unknown IDs, nonpositive prices and zero quantities return nullopt without mutation. Accepted requests return a trade vector, possibly empty. Identical terms are a no-op. A changed order starts with quantity and remaining_qty set to the target before any new fills. Prior executions remain in trade records.
+
+Same-price reductions retain FIFO position and timestamp. Increases move to the tail with the amendment timestamp. Both take expected O(1). Repricing removes the old entry and submits the same ID and side at the new price and timestamp. Matching uses resting prices and only the residual joins the destination tail. For K fills and P levels, expected amortized work is O(1 + K) plus O(log(P + 1)) if a residual rests.
+
+`./build-debug/test_order_book --gtest_filter='OrderBook.Modify*'` passed 6/6 covering reductions after fills, increases after cancellation, destination priority, crossing with partial and full fills, ID reuse and invalid or unchanged requests. All three baseline commands passed with 3/3 CTest targets and 44/44 cases (31 OrderBook, 6 SPSC, 7 SlabAllocator). No sanitizer or benchmark run.
 
 ### 1.5. Invariants
 
@@ -116,7 +120,6 @@ Update this register with evidence as work progresses.
 
 | Current issue | Target |
 |---|---|
-| Amendments absent | 1.4C |
 | Symbol isolation missing and deeper displays show highest asks | 1.5 |
 | Processed pool slots lack safe reclamation | 2.1–2.4 |
 | Concurrent RPC handlers can violate single-producer ownership | 3.3 |

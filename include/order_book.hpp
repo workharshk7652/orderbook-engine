@@ -128,6 +128,36 @@ class OrderBook {
         return true;
     }
 
+    // A rejected amendment returns nullopt. An accepted one may have no trades.
+    std::optional<std::vector<Trade>> modify_order(uint64_t order_id, int64_t price,
+                                                   uint32_t quantity, uint64_t timestamp) {
+        auto it = order_map.find(order_id);
+        if (it == order_map.end() || price <= 0 || quantity == 0)
+            return std::nullopt;
+
+        Order* o = it->second.order;
+        if (price != o->price) {
+            cancel_order(order_id);
+            o->price = price;
+            o->quantity = o->remaining_qty = quantity;
+            o->timestamp = timestamp;
+            return add_order(o);
+        }
+
+        auto& level = it->second.level->second;
+        if (quantity < o->remaining_qty) {
+            level.total_qty -= o->remaining_qty - quantity;
+            o->quantity = o->remaining_qty = quantity;
+        } else if (quantity > o->remaining_qty) {
+            level.remove(o);
+            o->quantity = o->remaining_qty = quantity;
+            o->timestamp = timestamp;
+            level.push_back(o);
+        }
+
+        return std::vector<Trade>{};
+    }
+
     void print_book() const {
         std::cout << "\n=== ORDER BOOK ===\n";
         std::cout << "  ASK side (sellers):\n";
